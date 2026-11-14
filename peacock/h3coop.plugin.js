@@ -1,0 +1,136 @@
+// h3coop: sniper co-op lobby support for HITMAN 3 on Peacock.
+//
+// - serves HITMAN 3's sniper page with HITMAN 2's single player / co-op choice
+// - adds co-op multiplayer presets for the three sniper contracts
+// - answers multiplayer menu requests for game modes other than versus
+// - logs every multiplayer request and response, to map the co-op flow
+
+const { menuSystemDatabase } = require("@peacockproject/core/menus/menuSystem")
+const { configs } = require("@peacockproject/core/configSwizzleManager")
+const { multiplayerRouter } = require("@peacockproject/core/multiplayer/multiplayerService")
+const { multiplayerMenuDataRouter } = require("@peacockproject/core/multiplayer/multiplayerMenuData")
+const { getMultiplayerLoadoutData } = require("@peacockproject/core/multiplayer/multiplayerUtils")
+const { generateUserCentric } = require("@peacockproject/core/contracts/dataGen")
+const { getUserData } = require("@peacockproject/core/databaseHandler")
+const { log, LogLevel } = require("@peacockproject/core/loggingInterop")
+
+const TAG = "h3coop"
+
+const SNIPER_PAGE = "menusystem/pages/gamemodes/gamemodesniper_page.json"
+const SNIPER_PAGE_JSON = {"id":"gamemodesniper_root","controller":"list","children":[{"controller":"category","id":"category_controller","view":"menu3.containers.ScrollingTabsContainer","direction":"horizontal","data":{"direction":"horizontal","topnavigation":{"title":"$loc UI_MENU_PAGE_HUB_GAMEMODES","icon":"mission"}},"children":[{"view":"menu3.basic.CategoryElement","controller":"categoryitem","data":{"title":"$loc UI_SNIPER_CHALLENGE_TITLE","icon":"sniperrifle"},"children":[{"controller":"container","id":"statusline_container","view":"menu3.containers.ListContainer","direction":"horizontal","data":{"direction":"horizontal"},"row":4.92,"col":0,"selectable":false,"pressable":false,"children":[]},{"id":"hitscategory_container","controller":"context","view":"menu3.containers.SimpleButtonTileScrollingListContainer","row":4.25,"nrows":0.5,"ncols":10,"direction":"horizontal","data":{"direction":"horizontal","scrollbarspaceoffset":-440},"children":{"$each $.data.Data.Hits":{"$datacontext":{"in":"$.","datavalues":{"Contract":"$.UserCentricContract.Contract","ResourceAvailability":"$availabilityofusercentriccontract $.UserCentricContract","ShowFlatWarning":{"$and":["$isvractive","$not $isvrsupportedincontract $.UserCentricContract.Contract"]},"ShowVRIcon":{"$and":["$isvractive","$isvrsupportedincontract $.UserCentricContract.Contract"]},"ShowNoVRIcon":{"$and":["$isvractive","$not $isvrsupportedincontract $.UserCentricContract.Contract"]}},"do":{"id":"$formatstring {$.UserCentricContract.Contract.Metadata.Title}_button","view":"menu3.basic.SimpleButtonTile","controller":"contextitem","nrows":0.5,"ncols":2,"data":{"title":"$loc $formatstring UI_{$.UserCentricContract.Contract.Metadata.Location}_CITY","header":"$loc $.UserCentricContract.Contract.Metadata.Title","_icon":{"$include":{"$path":"menusystem/elements/contract/data/contract_icon.json"}},"availability":"$.ResourceAvailability.Availability"},"actions":{"select":{"replace-children":{"target":"statusline_container","children":{"$include":{"$path":"menusystem/elements/contract/data/contract_statusline.json"}}},"call":{"onmenuframe":true,"method":"setBackground","args":{"$include":{"$path":"menusystem/elements/contract/data/contract_backgroundimage.json"}}}},"deselect":{"replace-children":{"target":"statusline_container","children":[]}},"accept":{"$if":{"$condition":{"$include":{"$path":"menusystem/data/issnipermultiplayeravailable.json"}},"$then":{"$if $not $eq($.ResourceAvailability.State,available)":{"$then":{"$include":{"$path":"menusystem/actions/availability/not_available_action.json"}}}},"$else":{"$include":{"$path":"menusystem/elements/contract/actions/contract_gotoplanning.json"}}}}},"children":[{"id":"sub_list","controller":"list","view":"menu3.containers.ScrollingListContainer","nrows":0.5,"ncols":10,"direction":"horizontal","data":{"direction":"horizontal","scrollbarspaceoffset":-440},"children":[{"$datacontext":{"in":"$.","datavalues":{"Contract":"$.Contract","ResourceAvailability":"$.ResourceAvailability","EngineMode":"$.Contract.Metadata.Enginemodes[0]"},"do":{"$include":{"$path":"menusystem/pages/gamemodes/contentsniper/button_contractmode.json"}}}},{"$datacontext":{"in":"$.","datavalues":{"Contract":"$.Contract","ResourceAvailability":"$.ResourceAvailability","EngineMode":"$.Contract.Metadata.Enginemodes[1]"},"do":{"$include":{"$path":"menusystem/pages/gamemodes/contentsniper/button_contractmode.json"}}}}]}]}}}}}]}]}]}
+
+const SNIPER_CONTRACTS = {
+    "4c3f0d4c-6c1d-4a0e-9a37-6b8f3d6a1001": ["ff9f46cf-00bd-4c12-b887-eac491c3a96d", "UI_LOCATION_AUSTRIA_CITY"], // The Last Yardbird
+    "4c3f0d4c-6c1d-4a0e-9a37-6b8f3d6a1002": ["00e57709-e049-44c9-a2c3-7655e19884fb", "UI_LOCATION_SALTY_SEAGULL_CITY"], // The Pen and the Sword
+    "4c3f0d4c-6c1d-4a0e-9a37-6b8f3d6a1003": ["25b20d86-bb5a-4ebd-b6bb-81ed2779c180", "UI_LOCATION_CAGED_FALCON_CITY"], // Crime and Punishment
+}
+
+const sniperPresets = Object.entries(SNIPER_CONTRACTS).map(([id, [contract, title]]) => ({
+    Id: id,
+    GameMode: "sniper",
+    Metadata: {
+        Title: title,
+        Header: "UI_MENU_LOBBY_INVITEPLAYER",
+        Image: "images/gamemodes/presets/tile_invite_all.jpg",
+        IsDefault: false,
+    },
+    Data: {
+        Contracts: [contract],
+        Properties: { mode: "invite", active: true },
+    },
+}))
+
+function brief(value) {
+    const s = JSON.stringify(value)
+    return s && s.length > 2000 ? s.slice(0, 2000) + "…" : s
+}
+
+// Log requests passing a router, and what was sent back.
+function logRequests(router, name, filter) {
+    const layerCount = router.stack.length
+    router.use((req, res, next) => {
+        if (!filter(req.path)) {
+            return next()
+        }
+        const json = res.json.bind(res)
+        res.json = (body) => {
+            log(LogLevel.INFO, `${name} ${req.method} ${req.originalUrl} -> ${brief(body)}`, TAG)
+            return json(body)
+        }
+        res.on("finish", () => {
+            log(LogLevel.INFO, `${name} ${req.method} ${req.originalUrl} [${res.statusCode}] body=${brief(req.body)}`, TAG)
+        })
+        next()
+    })
+    // Run before the existing routes.
+    router.stack.unshift(...router.stack.splice(layerCount))
+}
+
+// Put a GET route in front of the router's own one of the same path.
+function overrideGet(router, path, handler) {
+    const layerCount = router.stack.length
+    router.get(path, handler)
+    router.stack.unshift(...router.stack.splice(layerCount))
+}
+
+function presetsFor(gameMode) {
+    return configs.MultiplayerPresets.filter((p) => p.GameMode === gameMode)
+}
+
+function loadoutData(req) {
+    const userData = getUserData(req.jwt.unique_name, req.gameVersion)
+    return getMultiplayerLoadoutData(
+        userData,
+        req.query.disguiseUnlockableId ?? "TOKEN_OUTFIT_HITMANSUIT",
+        req.gameVersion,
+    )
+}
+
+module.exports = function h3coop(controller) {
+    configs.MultiplayerPresets.push(...sniperPresets)
+
+    menuSystemDatabase.hooks.getDatabaseDiff.tap(TAG, (list, gameVersion) => {
+        if (gameVersion === "h3") {
+            list.push(SNIPER_PAGE)
+        }
+    })
+
+    menuSystemDatabase.hooks.getConfig.tap(TAG, (name, gameVersion) => {
+        if (gameVersion === "h3" && name === "/" + SNIPER_PAGE.slice("menusystem/".length)) {
+            return SNIPER_PAGE_JSON
+        }
+        return undefined
+    })
+
+    logRequests(multiplayerRouter, "MultiplayerService", () => true)
+    logRequests(multiplayerMenuDataRouter, "page", (path) => /multiplayer|lobby|sniper|planning/i.test(path))
+
+    // Peacock's own route returns every preset, whatever the game mode.
+    overrideGet(multiplayerMenuDataRouter, "/multiplayerpresets", (req, res) => {
+        const presets = presetsFor(req.query.gamemode ?? "versus")
+        const contractIds = new Set(presets.flatMap((p) => p.Data.Contracts))
+        res.json({
+            template: null,
+            data: {
+                Presets: presets,
+                UserCentricContracts: [...contractIds].map((id) =>
+                    generateUserCentric(
+                        controller.resolveContract(id, req.gameVersion),
+                        req.jwt.unique_name,
+                        req.gameVersion,
+                    ),
+                ),
+                LoadoutData: loadoutData(req),
+            },
+        })
+    })
+
+    overrideGet(multiplayerMenuDataRouter, "/multiplayer", (req, res, next) => {
+        if (!req.query.gamemode || req.query.gamemode === "versus") {
+            return next()
+        }
+        res.json({ template: null, data: { LoadoutData: loadoutData(req) } })
+    })
+
+    log(LogLevel.INFO, `loaded, ${sniperPresets.length} sniper co-op presets`, TAG)
+}
