@@ -134,15 +134,18 @@ function registerToMode(player, body) {
     const key = JSON.stringify(mode)
 
     for (const [id, match] of modeMatches) {
-        if (match.Key !== key || match.Players.length >= 2) {
-            continue
-        }
-        if (match.Players.includes(player)) {
+        if (match.Key === key && match.Players.includes(player)) {
             // The game makes a new lobby each time it searches again.
             if (match.Players[0] === player) {
                 match.MatchData.LobbyId = lobbyId
             }
             return [id, match]
+        }
+    }
+
+    for (const [id, match] of modeMatches) {
+        if (match.Key !== key || match.Players.length >= 2) {
+            continue
         }
         for (const other of match.Players) {
             enqueuePushMessage(other, { MatchId: id, Type: PLAYER_JOINED, PlayerId: player, MatchData: null })
