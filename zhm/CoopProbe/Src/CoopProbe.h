@@ -8,9 +8,12 @@ class ZDynamicObject;
 // but no data, which crash the engine when it copies them.
 class CoopProbe : public IPluginInterface {
 public:
+    ~CoopProbe() override;
     void Init() override;
 
 private:
+    void* m_ExceptionHandler = nullptr;
+
     DECLARE_PLUGIN_DETOUR(CoopProbe, ZDynamicObject*, OnSet, ZDynamicObject* th, const ZString& p_Key, const ZDynamicObject& p_Value);
 };
 

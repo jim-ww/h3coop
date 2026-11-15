@@ -95,32 +95,80 @@ namespace {
     }
 }
 
-void CoopProbe::Init() {
-    Hooks::ZDynamicObject_Set_ZDynamicObject->AddDetour(this, &CoopProbe::OnSet);
+// Logs one stack frame as module+offset.
+void LogFrame(int p_Index, uintptr_t p_Address) {
+    HMODULE s_Module = nullptr;
+    GetModuleHandleExA(
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCSTR>(p_Address), &s_Module
+    );
+
+    char s_Name[MAX_PATH] = "?";
+    if (s_Module) {
+        GetModuleFileNameA(s_Module, s_Name, MAX_PATH);
+    }
+
+    const char* s_Base = strrchr(s_Name, '\\');
+    Log("[CoopProbe]   #{} {}+{:#x}", p_Index, s_Base ? s_Base + 1 : s_Name, p_Address - reinterpret_cast<uintptr_t>(s_Module));
 }
 
-// Logs the call stack, with game frames as offsets into HITMAN3.exe.
+// Logs the current call stack.
 void LogCallers() {
     void* s_Frames[24];
     const auto s_Count = RtlCaptureStackBackTrace(0, 24, s_Frames, nullptr);
-    const auto s_Game = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
 
     for (USHORT i = 0; i < s_Count; ++i) {
-        HMODULE s_Module = nullptr;
-        GetModuleHandleExA(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            static_cast<LPCSTR>(s_Frames[i]), &s_Module
-        );
+        LogFrame(i, reinterpret_cast<uintptr_t>(s_Frames[i]));
+    }
+}
 
-        char s_Name[MAX_PATH] = "?";
-        if (s_Module) {
-            GetModuleFileNameA(s_Module, s_Name, MAX_PATH);
+// Logs access violations with the faulting call stack, so crashes can be
+// located from the log alone. The game handles a few of these itself, so this
+// also logs some that are harmless; only the last one before a crash matters.
+LONG CALLBACK OnException(PEXCEPTION_POINTERS p_Info) {
+    static int s_Logged = 0;
+
+    if (p_Info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || s_Logged >= 32) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
+    ++s_Logged;
+    const auto* s_Record = p_Info->ExceptionRecord;
+    Log("[CoopProbe] access violation {} address {:#x}, stack:",
+        s_Record->ExceptionInformation[0] == 1 ? "writing" : "reading", s_Record->ExceptionInformation[1]);
+
+    CONTEXT s_Context = *p_Info->ContextRecord;
+
+    for (int i = 0; i < 24 && s_Context.Rip; ++i) {
+        LogFrame(i, s_Context.Rip);
+
+        DWORD64 s_ImageBase;
+        const auto s_Function = RtlLookupFunctionEntry(s_Context.Rip, &s_ImageBase, nullptr);
+
+        if (!s_Function) {
+            // A leaf function: the return address is on top of the stack.
+            s_Context.Rip = *reinterpret_cast<DWORD64*>(s_Context.Rsp);
+            s_Context.Rsp += 8;
+            continue;
         }
 
-        const char* s_Base = strrchr(s_Name, '\\');
-        const auto s_Offset = reinterpret_cast<uintptr_t>(s_Frames[i]) - reinterpret_cast<uintptr_t>(s_Module);
-        Log("[CoopProbe]   #{} {}+{:#x}{}", i, s_Base ? s_Base + 1 : s_Name, s_Offset,
-            reinterpret_cast<uintptr_t>(s_Module) == s_Game ? " (game)" : "");
+        PVOID s_HandlerData;
+        DWORD64 s_EstablisherFrame;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, s_ImageBase, s_Context.Rip, s_Function, &s_Context, &s_HandlerData,
+                         &s_EstablisherFrame, nullptr);
+    }
+
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void CoopProbe::Init() {
+    Hooks::ZDynamicObject_Set_ZDynamicObject->AddDetour(this, &CoopProbe::OnSet);
+    m_ExceptionHandler = AddVectoredExceptionHandler(1, OnException);
+}
+
+CoopProbe::~CoopProbe() {
+    if (m_ExceptionHandler) {
+        RemoveVectoredExceptionHandler(m_ExceptionHandler);
     }
 }
 
