@@ -5,6 +5,8 @@
 #include <Glacier/ZObject.h>
 #include <Glacier/ZString.h>
 
+#include <Windows.h>
+
 #include <string>
 
 namespace {
@@ -14,7 +16,22 @@ namespace {
         void* m_pData;
     };
 
-    const char* TypeName(const ZDynamicObject& p_Object) {
+    // Logs are buffered; flush so each line survives a crash right after.
+    void Flush() {
+        const auto s_Loggers = GetLoggers();
+
+        for (size_t i = 0; i < s_Loggers.Count; ++i) {
+            s_Loggers.Loggers[i]->flush();
+        }
+    }
+
+    template <typename... Args>
+    void Log(spdlog::format_string_t<Args...> p_Format, const Args&... p_Args) {
+        Logger::Info(p_Format, p_Args...);
+        Flush();
+    }
+
+    const char* ObjectTypeName(const ZDynamicObject& p_Object) {
         const auto* s_Type = p_Object.GetTypeID();
 
         if (!s_Type || !s_Type->GetTypeInfo() || !s_Type->GetTypeInfo()->pszTypeName) {
@@ -33,13 +50,13 @@ namespace {
     void Walk(const ZDynamicObject& p_Object, const std::string& p_Path, int p_Depth, int& p_Broken) {
         if (IsBroken(p_Object)) {
             ++p_Broken;
-            Logger::Warn("[CoopProbe] broken value at {} (type {}), clearing it", p_Path, TypeName(p_Object));
+            Log("[CoopProbe] broken value at {} (type {}), clearing it", p_Path, ObjectTypeName(p_Object));
             reinterpret_cast<RawObjectRef*>(const_cast<ZDynamicObject*>(&p_Object))->m_pTypeID = ZObjectRef::GetVoidType();
             return;
         }
 
         if (p_Depth > 0) {
-            Logger::Info("[CoopProbe] {} : {}", p_Path, TypeName(p_Object));
+            Log("[CoopProbe] {} : {} @ {}", p_Path, ObjectTypeName(p_Object), p_Object.GetData());
         }
 
         if (p_Object.IsObject()) {
@@ -55,6 +72,27 @@ namespace {
             }
         }
     }
+
+    struct WalkArgs {
+        const ZDynamicObject* m_pObject;
+        int m_nBroken;
+    };
+
+    void WalkPageData(void* p_Args) {
+        auto* s_Args = static_cast<WalkArgs*>(p_Args);
+        Walk(*s_Args->m_pObject, "pageData", 4, s_Args->m_nBroken);
+    }
+
+    // Runs the walk so that a bad pointer is reported instead of crashing.
+    bool GuardedWalk(WalkArgs& p_Args) {
+        __try {
+            WalkPageData(&p_Args);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            return false;
+        }
+    }
 }
 
 void CoopProbe::Init() {
@@ -63,15 +101,15 @@ void CoopProbe::Init() {
 
 DEFINE_PLUGIN_DETOUR(CoopProbe, ZDynamicObject*, OnSet, ZDynamicObject* th, const ZString& p_Key, const ZDynamicObject& p_Value) {
     if (p_Key == "pageData") {
-        int s_Broken = 0;
-        Walk(p_Value, "pageData", 3, s_Broken);
-        Logger::Info("[CoopProbe] pageData checked, {} broken value(s)", s_Broken);
+        Log("[CoopProbe] set pageData on {}: {} @ {}", static_cast<void*>(th), ObjectTypeName(p_Value), p_Value.GetData());
 
-        // Logs are buffered; flush so they survive a crash right after.
-        const auto s_Loggers = GetLoggers();
+        WalkArgs s_Args { &p_Value, 0 };
 
-        for (size_t i = 0; i < s_Loggers.Count; ++i) {
-            s_Loggers.Loggers[i]->flush();
+        if (GuardedWalk(s_Args)) {
+            Log("[CoopProbe] pageData checked, {} broken value(s)", s_Args.m_nBroken);
+        }
+        else {
+            Log("[CoopProbe] pageData walk hit a bad pointer after the lines above");
         }
     }
 
