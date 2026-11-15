@@ -3,6 +3,8 @@
 // - serves HITMAN 3's sniper page with HITMAN 2's single player / co-op choice
 // - adds co-op multiplayer presets for the three sniper contracts
 // - answers multiplayer menu requests for game modes other than versus
+// - matchmaking by game mode (RegisterToMode), which Peacock lacks: players
+//   looking for the same mode are paired, the first one hosts
 // - logs every multiplayer request and response, to map the co-op flow
 
 const { menuSystemDatabase } = require("@peacockproject/core/menus/menuSystem")
@@ -12,7 +14,9 @@ const { multiplayerMenuDataRouter } = require("@peacockproject/core/multiplayer/
 const { getMultiplayerLoadoutData } = require("@peacockproject/core/multiplayer/multiplayerUtils")
 const { generateUserCentric } = require("@peacockproject/core/contracts/dataGen")
 const { getUserData } = require("@peacockproject/core/databaseHandler")
+const { enqueuePushMessage } = require("@peacockproject/core/eventHandler")
 const { log, LogLevel } = require("@peacockproject/core/loggingInterop")
+const { randomUUID } = require("crypto")
 
 const TAG = "h3coop"
 
@@ -66,11 +70,90 @@ function logRequests(router, name, filter) {
     router.stack.unshift(...router.stack.splice(layerCount))
 }
 
-// Put a GET route in front of the router's own one of the same path.
-function overrideGet(router, path, handler) {
+// Put a route in front of the router's own one of the same path.
+function override(router, method, path, handler) {
     const layerCount = router.stack.length
-    router.get(path, handler)
+    router[method](path, handler)
     router.stack.unshift(...router.stack.splice(layerCount))
+}
+
+// Peacock parses JSON per route, so routes it lacks get no body. Reads it,
+// and marks it parsed so Peacock's own parser skips it when passed on.
+function readBody(req) {
+    if (req._body) {
+        return Promise.resolve(req.body)
+    }
+    return new Promise((resolve) => {
+        let raw = ""
+        req.setEncoding("utf8")
+        req.on("data", (chunk) => (raw += chunk))
+        req.on("end", () => {
+            try {
+                req.body = raw ? JSON.parse(raw) : {}
+            } catch {
+                req.body = { raw }
+            }
+            req._body = true
+            resolve(req.body)
+        })
+    })
+}
+
+const NIL_UUID = "00000000-0000-0000-0000-000000000000"
+const MATCH_FOUND = 3 // push message type with the match data
+const PLAYER_JOINED = 1
+
+// Matches made by RegisterToMode, by id. A match waits for players until it
+// has two.
+const modeMatches = new Map()
+
+function matchResponse(id, match) {
+    return {
+        MatchId: id,
+        PreferedHostIndex: 0,
+        Tickets: [],
+        MatchMode: null,
+        MatchData: match.MatchData,
+        MatchStats: {},
+        MatchType: 0,
+    }
+}
+
+function leaveModeMatches(player) {
+    for (const [id, match] of modeMatches) {
+        match.Players = match.Players.filter((p) => p !== player)
+        if (match.Players.length === 0) {
+            modeMatches.delete(id)
+        }
+    }
+}
+
+function registerToMode(player, body) {
+    // Lobby and NAT details differ per player; the rest names the mode.
+    const { lobbyId, reportedNatType, previousFailedMatch, platformBlocklist, ...mode } = body
+    const key = JSON.stringify(mode)
+
+    for (const [id, match] of modeMatches) {
+        if (match.Key !== key || match.Players.length >= 2) {
+            continue
+        }
+        if (match.Players.includes(player)) {
+            return [id, match]
+        }
+        for (const other of match.Players) {
+            enqueuePushMessage(other, { MatchId: id, Type: PLAYER_JOINED, PlayerId: player, MatchData: null })
+        }
+        match.Players.push(player)
+        enqueuePushMessage(player, { MatchId: id, Type: MATCH_FOUND, PlayerId: NIL_UUID, MatchData: match.MatchData })
+        return [id, match]
+    }
+
+    leaveModeMatches(player)
+    const id = randomUUID()
+    const match = { Key: key, Players: [player], MatchData: { ...mode, LobbyId: lobbyId } }
+    modeMatches.set(id, match)
+    enqueuePushMessage(player, { MatchId: id, Type: MATCH_FOUND, PlayerId: NIL_UUID, MatchData: match.MatchData })
+    return [id, match]
 }
 
 function presetsFor(gameMode) {
@@ -102,11 +185,8 @@ module.exports = function h3coop(controller) {
         return undefined
     })
 
-    logRequests(multiplayerRouter, "MultiplayerService", () => true)
-    logRequests(multiplayerMenuDataRouter, "page", (path) => /multiplayer|lobby|sniper|planning/i.test(path))
-
     // Peacock's own route returns every preset, whatever the game mode.
-    overrideGet(multiplayerMenuDataRouter, "/multiplayerpresets", (req, res) => {
+    override(multiplayerMenuDataRouter, "get", "/multiplayerpresets", (req, res) => {
         const presets = presetsFor(req.query.gamemode ?? "versus")
         const contractIds = new Set(presets.flatMap((p) => p.Data.Contracts))
         res.json({
@@ -125,12 +205,42 @@ module.exports = function h3coop(controller) {
         })
     })
 
-    overrideGet(multiplayerMenuDataRouter, "/multiplayer", (req, res, next) => {
+    override(multiplayerMenuDataRouter, "get", "/multiplayer", (req, res, next) => {
         if (!req.query.gamemode || req.query.gamemode === "versus") {
             return next()
         }
         res.json({ template: null, data: { LoadoutData: loadoutData(req) } })
     })
+
+    override(multiplayerRouter, "post", "/RegisterToMode", async (req, res) => {
+        const body = await readBody(req)
+        const [id, match] = registerToMode(req.jwt.unique_name, body)
+        log(LogLevel.INFO, `RegisterToMode: ${req.jwt.unique_name} in match ${id} with ${match.Players.length} player(s)`, TAG)
+        res.json(matchResponse(id, match))
+    })
+
+    override(multiplayerRouter, "post", "/CancelRegistration", async (req, res) => {
+        await readBody(req)
+        leaveModeMatches(req.jwt.unique_name)
+        res.json({})
+    })
+
+    override(multiplayerRouter, "post", "/SetMatchData", async (req, res, next) => {
+        const body = await readBody(req)
+        const match = modeMatches.get(body.matchId)
+        if (!match) {
+            return next()
+        }
+        if (!match.Players.includes(req.jwt.unique_name)) {
+            return res.status(404).end()
+        }
+        match.MatchData[body.key] = body.value
+        res.json(matchResponse(body.matchId, match))
+    })
+
+    // Last, so the logging runs before every route above.
+    logRequests(multiplayerRouter, "MultiplayerService", () => true)
+    logRequests(multiplayerMenuDataRouter, "page", (path) => /multiplayer|lobby|sniper|planning/i.test(path))
 
     log(LogLevel.INFO, `loaded, ${sniperPresets.length} sniper co-op presets`, TAG)
 }
