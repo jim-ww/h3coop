@@ -2,7 +2,6 @@
 
 #include "Logging.h"
 
-#include <Glacier/ZObject.h>
 #include <Glacier/ZString.h>
 
 #include <Windows.h>
@@ -10,12 +9,6 @@
 #include <string>
 
 namespace {
-    // ZObjectRef keeps its fields protected; the layout is type, then data.
-    struct RawObjectRef {
-        STypeID* m_pTypeID;
-        void* m_pData;
-    };
-
     // Logs are buffered; flush so each line survives a crash right after.
     void Flush() {
         const auto s_Loggers = GetLoggers();
@@ -41,128 +34,150 @@ namespace {
         return s_Type->GetTypeInfo()->pszTypeName;
     }
 
-    bool IsBroken(const ZDynamicObject& p_Object) {
-        return p_Object.GetTypeID() && p_Object.GetTypeID() != ZObjectRef::GetVoidType() && !p_Object.GetData();
+    bool IsVoid(const ZDynamicObject& p_Object) {
+        return p_Object.GetTypeID() == ZObjectRef::GetVoidType();
     }
 
-    // Walks the value, logging its shape to the given depth and every broken
-    // node at any depth. Broken nodes are turned into void values.
-    void Walk(const ZDynamicObject& p_Object, const std::string& p_Path, int p_Depth, int& p_Broken) {
-        if (IsBroken(p_Object)) {
-            ++p_Broken;
-            Log("[CoopProbe] broken value at {} (type {}), clearing it", p_Path, ObjectTypeName(p_Object));
-            reinterpret_cast<RawObjectRef*>(const_cast<ZDynamicObject*>(&p_Object))->m_pTypeID = ZObjectRef::GetVoidType();
+    bool PointsNowhere(const void* p_Pointer) {
+        return reinterpret_cast<uintptr_t>(p_Pointer) < 0x10000;
+    }
+
+    const ZDynamicObject* Find(const ZDynamicObject& p_Object, std::string_view p_Key) {
+        if (!p_Object.IsObject() || PointsNowhere(p_Object.GetData())) {
+            return nullptr;
+        }
+
+        for (auto& s_Pair : *p_Object.As<TArray<SDynamicObjectKeyValuePair>>()) {
+            if (std::string_view(s_Pair.sKey.c_str(), s_Pair.sKey.size()) == p_Key) {
+                return &s_Pair.value;
+            }
+        }
+
+        return nullptr;
+    }
+
+    // A planning page: {template, data: {Contract, ...}}.
+    bool IsPlanning(const ZDynamicObject& p_Page) {
+        const auto* s_Data = Find(p_Page, "data");
+        return s_Data && Find(*s_Data, "Contract") && Find(*s_Data, "UserCentric");
+    }
+
+    // Counts values that have a type but point nowhere, and keys that are not
+    // plain text. Either means the value was built from a destroyed object.
+    void Check(const ZDynamicObject& p_Object, int& p_Broken) {
+        if (IsVoid(p_Object)) {
             return;
         }
 
-        if (p_Depth > 0) {
-            Log("[CoopProbe] {} : {} @ {}", p_Path, ObjectTypeName(p_Object), p_Object.GetData());
+        if (PointsNowhere(p_Object.GetData())) {
+            ++p_Broken;
+            return;
         }
 
         if (p_Object.IsObject()) {
             for (auto& s_Pair : *p_Object.As<TArray<SDynamicObjectKeyValuePair>>()) {
-                Walk(s_Pair.value, p_Path + "." + s_Pair.sKey.c_str(), p_Depth - 1, p_Broken);
+                for (const char* c = s_Pair.sKey.c_str(); c && *c; ++c) {
+                    if (*c < 0x20 || *c > 0x7e) {
+                        ++p_Broken;
+                        break;
+                    }
+                }
+
+                Check(s_Pair.value, p_Broken);
             }
         }
         else if (p_Object.IsArray()) {
-            int s_Index = 0;
-
             for (auto& s_Item : *p_Object.As<TArray<ZDynamicObject>>()) {
-                Walk(s_Item, p_Path + "[" + std::to_string(s_Index++) + "]", p_Depth - 1, p_Broken);
+                Check(s_Item, p_Broken);
             }
         }
     }
 
-    struct WalkArgs {
+    struct CheckArgs {
         const ZDynamicObject* m_pObject;
         int m_nBroken;
     };
 
-    void WalkPageData(void* p_Args) {
-        auto* s_Args = static_cast<WalkArgs*>(p_Args);
-        Walk(*s_Args->m_pObject, "pageData", 4, s_Args->m_nBroken);
+    void CheckThunk(void* p_Args) {
+        auto* s_Args = static_cast<CheckArgs*>(p_Args);
+        Check(*s_Args->m_pObject, s_Args->m_nBroken);
     }
 
-    // Runs the walk so that a bad pointer is reported instead of crashing.
-    bool GuardedWalk(WalkArgs& p_Args) {
+    // True if the value is intact. A bad pointer met while checking counts as
+    // broken instead of crashing.
+    bool IsIntact(const ZDynamicObject& p_Object) {
+        CheckArgs s_Args { &p_Object, 0 };
+
         __try {
-            WalkPageData(&p_Args);
-            return true;
+            CheckThunk(&s_Args);
         }
         __except (EXCEPTION_EXECUTE_HANDLER) {
             return false;
         }
-    }
-}
 
-// Logs one stack frame as module+offset.
-void LogFrame(int p_Index, uintptr_t p_Address) {
-    HMODULE s_Module = nullptr;
-    GetModuleHandleExA(
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        reinterpret_cast<LPCSTR>(p_Address), &s_Module
-    );
-
-    char s_Name[MAX_PATH] = "?";
-    if (s_Module) {
-        GetModuleFileNameA(s_Module, s_Name, MAX_PATH);
+        return s_Args.m_nBroken == 0;
     }
 
-    const char* s_Base = strrchr(s_Name, '\\');
-    Log("[CoopProbe]   #{} {}+{:#x}", p_Index, s_Base ? s_Base + 1 : s_Name, p_Address - reinterpret_cast<uintptr_t>(s_Module));
-}
+    // Logs one stack frame as module+offset.
+    void LogFrame(int p_Index, uintptr_t p_Address) {
+        HMODULE s_Module = nullptr;
+        GetModuleHandleExA(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCSTR>(p_Address), &s_Module
+        );
 
-// Logs the current call stack.
-void LogCallers() {
-    void* s_Frames[24];
-    const auto s_Count = RtlCaptureStackBackTrace(0, 24, s_Frames, nullptr);
-
-    for (USHORT i = 0; i < s_Count; ++i) {
-        LogFrame(i, reinterpret_cast<uintptr_t>(s_Frames[i]));
-    }
-}
-
-// Logs access violations with the faulting call stack, so crashes can be
-// located from the log alone. The game handles a few of these itself, so this
-// also logs some that are harmless; only the last one before a crash matters.
-LONG CALLBACK OnException(PEXCEPTION_POINTERS p_Info) {
-    static int s_Logged = 0;
-
-    if (p_Info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || s_Logged >= 32) {
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
-
-    ++s_Logged;
-    const auto* s_Record = p_Info->ExceptionRecord;
-    Log("[CoopProbe] access violation {} address {:#x}, stack:",
-        s_Record->ExceptionInformation[0] == 1 ? "writing" : "reading", s_Record->ExceptionInformation[1]);
-
-    CONTEXT s_Context = *p_Info->ContextRecord;
-
-    for (int i = 0; i < 24 && s_Context.Rip; ++i) {
-        LogFrame(i, s_Context.Rip);
-
-        DWORD64 s_ImageBase;
-        const auto s_Function = RtlLookupFunctionEntry(s_Context.Rip, &s_ImageBase, nullptr);
-
-        if (!s_Function) {
-            // A leaf function: the return address is on top of the stack.
-            s_Context.Rip = *reinterpret_cast<DWORD64*>(s_Context.Rsp);
-            s_Context.Rsp += 8;
-            continue;
+        char s_Name[MAX_PATH] = "?";
+        if (s_Module) {
+            GetModuleFileNameA(s_Module, s_Name, MAX_PATH);
         }
 
-        PVOID s_HandlerData;
-        DWORD64 s_EstablisherFrame;
-        RtlVirtualUnwind(UNW_FLAG_NHANDLER, s_ImageBase, s_Context.Rip, s_Function, &s_Context, &s_HandlerData,
-                         &s_EstablisherFrame, nullptr);
+        const char* s_Base = strrchr(s_Name, '\\');
+        Log("[CoopProbe]   #{} {}+{:#x}", p_Index, s_Base ? s_Base + 1 : s_Name, p_Address - reinterpret_cast<uintptr_t>(s_Module));
     }
 
-    return EXCEPTION_CONTINUE_SEARCH;
+    // Logs access violations with the faulting call stack, so crashes can be
+    // located from the log alone. The game handles a few of these itself, so
+    // this also logs some harmless ones; the last one before a crash matters.
+    LONG CALLBACK OnException(PEXCEPTION_POINTERS p_Info) {
+        static int s_Logged = 0;
+
+        if (p_Info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || s_Logged >= 32) {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+
+        ++s_Logged;
+        const auto* s_Record = p_Info->ExceptionRecord;
+        Log("[CoopProbe] access violation {} address {:#x}, stack:",
+            s_Record->ExceptionInformation[0] == 1 ? "writing" : "reading", s_Record->ExceptionInformation[1]);
+
+        CONTEXT s_Context = *p_Info->ContextRecord;
+
+        for (int i = 0; i < 24 && s_Context.Rip; ++i) {
+            LogFrame(i, s_Context.Rip);
+
+            DWORD64 s_ImageBase;
+            const auto s_Function = RtlLookupFunctionEntry(s_Context.Rip, &s_ImageBase, nullptr);
+
+            if (!s_Function) {
+                // A leaf function: the return address is on top of the stack.
+                s_Context.Rip = *reinterpret_cast<DWORD64*>(s_Context.Rsp);
+                s_Context.Rsp += 8;
+                continue;
+            }
+
+            PVOID s_HandlerData;
+            DWORD64 s_EstablisherFrame;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, s_ImageBase, s_Context.Rip, s_Function, &s_Context, &s_HandlerData,
+                             &s_EstablisherFrame, nullptr);
+        }
+
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
 }
 
 void CoopProbe::Init() {
     Hooks::ZDynamicObject_Set_ZDynamicObject->AddDetour(this, &CoopProbe::OnSet);
+    Hooks::ZDynamicPageController_Expand->AddDetour(this, &CoopProbe::OnExpand);
     m_ExceptionHandler = AddVectoredExceptionHandler(1, OnException);
 }
 
@@ -172,30 +187,38 @@ CoopProbe::~CoopProbe() {
     }
 }
 
-DEFINE_PLUGIN_DETOUR(CoopProbe, ZDynamicObject*, OnSet, ZDynamicObject* th, const ZString& p_Key, const ZDynamicObject& p_Value) {
-    if (p_Key == "pageData") {
-        Log("[CoopProbe] set pageData on {}: {} @ {}", static_cast<void*>(th), ObjectTypeName(p_Value), p_Value.GetData());
-
-        // A typed value whose data points into the first pages is a member of
-        // a null object. Copying it crashes, so store an empty value instead.
-        if (p_Value.GetTypeID() != ZObjectRef::GetVoidType() && reinterpret_cast<uintptr_t>(p_Value.GetData()) < 0x10000) {
-            Log("[CoopProbe] pageData points into a null object, storing an empty value; called from:");
-            LogCallers();
-            const ZDynamicObject s_Empty;
-            return HookResult<ZDynamicObject*>(HookAction::Return(), p_Hook->CallOriginal(th, p_Key, s_Empty));
-        }
-
-        WalkArgs s_Args { &p_Value, 0 };
-
-        if (GuardedWalk(s_Args)) {
-            Log("[CoopProbe] pageData checked, {} broken value(s)", s_Args.m_nBroken);
-        }
-        else {
-            Log("[CoopProbe] pageData walk hit a bad pointer after the lines above");
-        }
+void CoopProbe::KeepPlanning(const ZDynamicObject& p_Page, const char* p_Source) {
+    if (!IsPlanning(p_Page) || !IsIntact(p_Page)) {
+        return;
     }
 
-    return HookResult<ZDynamicObject*>(HookAction::Continue());
+    m_Planning = p_Page;
+    m_HasPlanning = true;
+    Log("[CoopProbe] kept planning data from {}", p_Source);
+}
+
+DEFINE_PLUGIN_DETOUR(CoopProbe, void, OnExpand, ZDynamicPageController* th, ZDynamicObject& p_Data, void* a3, void* a4, void* a5) {
+    KeepPlanning(p_Data, "page expand");
+    return HookResult<void>(HookAction::Continue());
+}
+
+DEFINE_PLUGIN_DETOUR(CoopProbe, ZDynamicObject*, OnSet, ZDynamicObject* th, const ZString& p_Key, const ZDynamicObject& p_Value) {
+    if (p_Key != "pageData" || IsVoid(p_Value)) {
+        return HookResult<ZDynamicObject*>(HookAction::Continue());
+    }
+
+    if (IsIntact(p_Value)) {
+        KeepPlanning(p_Value, "pageData");
+        return HookResult<ZDynamicObject*>(HookAction::Continue());
+    }
+
+    Log("[CoopProbe] pageData ({} @ {}) is built from a destroyed object, storing {}",
+        ObjectTypeName(p_Value), p_Value.GetData(), m_HasPlanning ? "the kept planning data" : "an empty value");
+
+    const ZDynamicObject s_Empty;
+    return HookResult<ZDynamicObject*>(
+        HookAction::Return(), p_Hook->CallOriginal(th, p_Key, m_HasPlanning ? m_Planning : s_Empty)
+    );
 }
 
 DEFINE_ZHM_PLUGIN(CoopProbe);
