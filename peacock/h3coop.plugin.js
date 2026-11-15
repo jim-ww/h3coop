@@ -138,6 +138,10 @@ function registerToMode(player, body) {
             continue
         }
         if (match.Players.includes(player)) {
+            // The game makes a new lobby each time it searches again.
+            if (match.Players[0] === player) {
+                match.MatchData.LobbyId = lobbyId
+            }
             return [id, match]
         }
         for (const other of match.Players) {
