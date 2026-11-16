@@ -97,11 +97,28 @@
 			}
 		}
 	},
-	"propertyOverrides": [],
+	"propertyOverrides": [
+		{
+			"entities": [
+				{
+					"ref": "6a561b6be27290db",
+					"externalScene": "[assembly:/_pro/scenes/missions/thefacility/location_interior.brick].pc_entitytype"
+				}
+			],
+			"properties": {
+				"m_CharacterId": {
+					"type": "ZGuid",
+					"value": "8d976df0-65b4-4864-86b2-4416b2b059e3"
+				}
+			}
+		}
+	],
 	"overrideDeletes": [],
 	"pinConnectionOverrides": [],
 	"pinConnectionOverrideDeletes": [],
-	"externalScenes": [],
+	"externalScenes": [
+		"[assembly:/_pro/scenes/missions/thefacility/location_interior.brick].pc_entitytype"
+	],
 	"subType": "brick",
 	"quickEntityVersion": 3.1,
 	"extraFactoryDependencies": [],
