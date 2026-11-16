@@ -1,0 +1,7 @@
+# Our findings in HITMAN3.exe 3.290.1, for annotate.sh: address, kind, name, comment.
+0x1402ed580	function	h3coop::CharacterOverlapCheck	Keeps a moving character apart from up to five others. Faults reading +0x100 when the Hitman's flag entity is empty (host running the other player's Hitman). CoopCore guards it.
+0x14076e110	function	ZMovementAgility::h3coop_AgilityCheck	Vault/climb check reached from ZMovementAgility vtable slot 5. Faults in 0x140c79740 on an empty flag entity. CoopCore guards it.
+0x140c79740	function	h3coop::AgilityTargetFromEntity	Copies an entity ref (rdx) and reads +0x134 of its interface without a null check.
+0x1402e4c30	function	ZHitman5::h3coop_GetFlagEntity	Slot 0x208 of ZHitman5's interface at +0x320. Returns the entity ref at [this+0x7a8]+0xd0 only while bit 0x10000000 of [this+0xb08] (ZHitman5+0xe28) is set, else empty.
+0x140c56050	function	h3coop::ReportMissingMatchResources	Reports missing resources for a match: (self, TArray<ZString>* missing, ?, ?).
+0x140d21870	function	h3coop::RequiredMatchResources	Lists resources a match's contract needs into TArray<ZString>* out. Empty list makes a joining game leave.
