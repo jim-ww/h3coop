@@ -10,6 +10,9 @@ export WINEPREFIX="${H3COOP_P2_PREFIX:-$HOME/Games/umu/h3coop-p2}"
 export GAMEID="${GAMEID:-umu-default}"
 # Load the ZHM mod loader (dinput8.dll) from the game folder.
 export WINEDLLOVERRIDES="dinput8=n,b"
+# Both games run in Retail/; keep this one's shader cache apart from the
+# first's, so they never write one file at once.
+export VKD3D_SHADER_CACHE_PATH="Z:${here//\//\\}"
 mkdir -p "$WINEPREFIX"
 
 cd "$here"
