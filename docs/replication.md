@@ -123,7 +123,36 @@ a root id of a fixed base, a per-character nibble and a per-character counter
 for the same Hitman, so the counters and ids differ and those items never
 sync: a dropped loadout item exists only on the machine that dropped it.
 
+CoopCore now takes an item's count from its repository id (`Items.cpp`), so
+the same item gets the same id everywhere and its replica pairs up. Each
+owner still creates one extra local-only weapon per Hitman; that is harmless
+now.
+
 A character's inventory is a replica too (`ZCharacterSubcontrollerInventory`
 vf28 writes, vf29 `0x140748830` reads; the controlling machine is the
-authority). The host applies a client's drop through it, but the item it drops
-is its own copy.
+authority), but it only carries the repository id of the item in the hand.
+On a change the reader takes the old hand item out (`0x1408c7e60`) and, if
+the new one is not in the inventory, creates it (`CreateItem`, type 2). It
+cannot tell a drop from putting the item away.
+
+Dropping (`0x1408c31f0`, the hand controller and its hand items) is started
+by an animation event of the character's state machine (`ZState…` states fed
+by `SCharacterRequestContext…` requests; there is no drop state, it is part of
+holding/empty-handed). A copy of a remote Hitman sometimes runs it from the
+replicated input, sometimes not, so drops are not reliable that way.
+
+Where items stand:
+
+- level items and the host's drops show on the client
+- a client's drop: the host's copy usually keeps the item in hand, and the
+  host's item state then overrides the client's dropped item (no model, no
+  pickup prompt)
+- remote hand changes can create duplicates when the inventory update comes
+  before the pickup action finishes
+
+Plan: the host owns every inventory change. Drops become requests (an RPC4
+slot of our own: register with `0x14117c070 (rpc4, name, callback, 0, ctx)`
+on `ZNetworkComponent+0x18`, send with Signal `0x14117c6c0`; callbacks get
+`(BitStream*, Packet*, name, ctx)`), the host drops through the character
+request system, and remote copies stop creating and removing hand items on
+their own.
