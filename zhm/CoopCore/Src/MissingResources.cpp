@@ -1,6 +1,7 @@
 #include "MissingResources.h"
 
 #include "Logging.h"
+#include "Memory.h"
 
 #include <Glacier/TArray.h>
 #include <Glacier/ZString.h>
@@ -26,20 +27,6 @@ namespace {
 
     using RequiredResources_t = TArray<ZString>*(__fastcall*)(void* p_Source, TArray<ZString>* p_Out, void* p_Arg3, void* p_Arg4);
     RequiredResources_t g_OriginalRequired = nullptr;
-
-    // The MSVC RTTI class name of a polymorphic object, or "?" if it has none.
-    const char* ClassName(void* p_Object) {
-        __try {
-            const auto* s_Vtable = *static_cast<uintptr_t**>(p_Object);
-            const auto s_Col = static_cast<const uint8_t*>(reinterpret_cast<void*>(s_Vtable[-1]));
-            const auto s_Base = reinterpret_cast<uintptr_t>(s_Col) - *reinterpret_cast<const uint32_t*>(s_Col + 0x14);
-            const auto s_TypeDescriptor = s_Base + *reinterpret_cast<const uint32_t*>(s_Col + 0x0C);
-            return reinterpret_cast<const char*>(s_TypeDescriptor + 0x10);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) {
-            return "?";
-        }
-    }
 
     // The lists hold 16-byte entries of a type not known yet (not strings), so
     // they are logged as raw words.
@@ -67,7 +54,7 @@ namespace {
         auto* s_Result = g_OriginalRequired(p_Source, p_Out, p_Arg3, p_Arg4);
 
         Logger::Info("[CoopProbe] required resources of {} @ {} (from HITMAN3.exe+{:#x}): {}",
-                     ClassName(p_Source), p_Source, s_Caller, p_Out ? p_Out->size() : 0);
+                     Memory::ClassName(reinterpret_cast<uintptr_t>(p_Source)), p_Source, s_Caller, p_Out ? p_Out->size() : 0);
 
         LogEntries(p_Out);
 

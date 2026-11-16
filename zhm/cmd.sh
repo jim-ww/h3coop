@@ -16,6 +16,10 @@ shift
 id=$(sed -n 's/^account_steamid=//p' "$settings/configs.user.ini")
 base="$here/../Retail/coop-$id"
 
+# One command batch per game at a time; the answer file is shared.
+exec 9> "$base.lock"
+flock 9
+
 rm -f "$base.out"
 printf '%s\n' "$@" > "$base.cmd.new"
 mv "$base.cmd.new" "$base.cmd"

@@ -1,5 +1,7 @@
 #include "Players.h"
 
+#include "Memory.h"
+
 #include <Glacier/ZHitman5.h>
 #include <Glacier/ZPlayerRegistry.h>
 #include <Glacier/ZSpatialEntity.h>
@@ -66,12 +68,12 @@ namespace {
 
                     s_Slot.m_HasFlags = false;
                     if (auto* s_Hitman = reinterpret_cast<uint8_t*>(s_Controller.m_HitmanEntity.QueryInterface<ZHitman5>())) {
-                        const auto s_Vtable = *reinterpret_cast<uintptr_t*>(s_Hitman + c_HitmanInterfaceOffset);
+                        uintptr_t s_Vtable = 0;
                         const auto s_Base = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
 
-                        if (s_Vtable == s_Base + c_HitmanInterfaceVtableRva) {
-                            s_Slot.m_Flags = *reinterpret_cast<uint64_t*>(s_Hitman + c_HitmanFlagsOffset);
-                            s_Slot.m_HasFlags = true;
+                        if (Memory::Read(reinterpret_cast<uintptr_t>(s_Hitman) + c_HitmanInterfaceOffset, s_Vtable) &&
+                            s_Vtable == s_Base + c_HitmanInterfaceVtableRva) {
+                            s_Slot.m_HasFlags = Memory::Read(reinterpret_cast<uintptr_t>(s_Hitman) + c_HitmanFlagsOffset, s_Slot.m_Flags);
                         }
                     }
                 }

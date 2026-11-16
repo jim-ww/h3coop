@@ -1,6 +1,7 @@
 #include "Commands.h"
 
 #include "Log.h"
+#include "Memory.h"
 #include "Players.h"
 #include "Types.h"
 
@@ -39,45 +40,6 @@ namespace {
         }
 
         return s_Base + p_Extension;
-    }
-
-    // Reads a pointer-sized value, or fails.
-    bool ReadPointer(uintptr_t p_Address, uintptr_t& p_Value) {
-        __try {
-            p_Value = *reinterpret_cast<const uintptr_t*>(p_Address);
-            return true;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) {
-            return false;
-        }
-    }
-
-    bool ReadBytes(uintptr_t p_Address, uint8_t* p_Out, size_t p_Size) {
-        __try {
-            memcpy(p_Out, reinterpret_cast<const void*>(p_Address), p_Size);
-            return true;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) {
-            return false;
-        }
-    }
-
-    bool WriteBytes(uintptr_t p_Address, const uint8_t* p_Data, size_t p_Size) {
-        DWORD s_Protect;
-        if (!VirtualProtect(reinterpret_cast<void*>(p_Address), p_Size, PAGE_EXECUTE_READWRITE, &s_Protect)) {
-            return false;
-        }
-
-        bool s_Ok = true;
-        __try {
-            memcpy(reinterpret_cast<void*>(p_Address), p_Data, p_Size);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) {
-            s_Ok = false;
-        }
-
-        VirtualProtect(reinterpret_cast<void*>(p_Address), p_Size, s_Protect, &s_Protect);
-        return s_Ok;
     }
 
     // Parses an address expression; see Commands.h.
@@ -135,7 +97,7 @@ namespace {
 
                 ++m_Pos;
 
-                if (!ReadPointer(s_Address, p_Value)) {
+                if (!Memory::Read(s_Address, p_Value)) {
                     p_Error = "cannot read pointer at " + Hex(s_Address);
                     return false;
                 }
@@ -192,19 +154,6 @@ namespace {
         std::string m_Text;
         size_t m_Pos = 0;
     };
-
-    const char* ClassName(uintptr_t p_Object) {
-        __try {
-            const auto s_Vtable = *reinterpret_cast<const uintptr_t*>(p_Object);
-            const auto s_Col = *reinterpret_cast<const uintptr_t*>(s_Vtable - 8);
-            const auto s_Base = s_Col - *reinterpret_cast<const uint32_t*>(s_Col + 0x14);
-            const auto s_TypeDescriptor = s_Base + *reinterpret_cast<const uint32_t*>(s_Col + 0x0C);
-            return reinterpret_cast<const char*>(s_TypeDescriptor + 0x10);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) {
-            return nullptr;
-        }
-    }
 
     std::string Where(uintptr_t p_Address) {
         HMODULE s_Module = nullptr;
@@ -275,8 +224,8 @@ namespace {
         char s_Text[128];
 
         if (s_Command == "class") {
-            const char* s_Name = ClassName(s_Address);
-            p_Out << (s_Name ? s_Name : "no RTTI") << "\n";
+            const auto s_Name = Memory::ClassName(s_Address);
+            p_Out << (s_Name.empty() ? "no RTTI" : s_Name) << "\n";
         }
         else if (s_Command == "where") {
             p_Out << Where(s_Address) << "\n";
@@ -287,7 +236,7 @@ namespace {
             s_Size = s_Size > 4096 ? 4096 : s_Size;
             std::vector<uint8_t> s_Bytes(s_Size);
 
-            if (!ReadBytes(s_Address, s_Bytes.data(), s_Size)) {
+            if (!Memory::Read(s_Address, s_Bytes.data(), s_Size)) {
                 p_Out << "error: cannot read\n";
                 return;
             }
@@ -320,7 +269,7 @@ namespace {
                 return;
             }
 
-            p_Out << (WriteBytes(s_Address, s_Bytes.data(), s_Bytes.size()) ? "written\n" : "error: cannot write\n");
+            p_Out << (Memory::Write(s_Address, s_Bytes.data(), s_Bytes.size()) ? "written\n" : "error: cannot write\n");
         }
     }
 }
