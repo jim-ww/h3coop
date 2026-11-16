@@ -60,18 +60,33 @@ Works:
   contract plays as normal Hitman (free movement, disguises, items)
 - NPC state reaches the client
 
+- both players registered with their characters; the host sees the
+  client's Hitman next to its own
+
 Open:
-- the host does not drive player 2's Hitman: the host sees one Hitman and
-  the client animates in place without moving
-- the host crashes during play (site not logged yet)
-- the overlap check fault is only guarded, not understood
+- the client cannot move: the host runs its Hitman without flag bit
+  0x10000000 and keeps pulling it back
+- host crashes in movement code for the same reason (guarded for now)
 
 ## Next
 
-1. Player 2's Hitman on the host (players overview on both instances).
-2. Host crash.
-3. Sync audit: movement both ways, NPC reactions to both players, kills,
+1. Knowledge import into the Ghidra project, once `re/analyze.sh` finishes
+   (one-time, rerun after game updates):
+   - ZHMModSDK's ~240 pattern-found functions, hooks and globals, by name
+   - class layouts from the SDK headers and ZHMTools' generated HITMAN 3
+     types (770 types, 408 enums), as Ghidra structs and enums
+   - the game's runtime type registry (entity classes, their properties
+     and offsets), dumped through the command channel
+   - virtual function names per RTTI class, our own findings, and a
+     rename query so new findings stay in the project
+2. Player 2's Hitman on the host: the host runs it but it lacks flag bit
+   0x10000000, so movement and agility code get an empty entity and the
+   client is pulled back. Test setting the bit live, then fix properly.
+3. Host crashes (overlap and agility checks are guarded, causes as in 2).
+4. Sync audit: movement both ways, NPC reactions to both players, kills,
    bodies, items, doors, disguises, alarms, objectives, mission end.
-4. Remove the contract shortcuts (Austria location, sniper rifles and
+5. Remove the contract shortcuts (Austria location, sniper rifles and
    scoring), proper characters and loadouts.
-5. More maps.
+6. Automated test start: one command launches both games and the probe
+   hosts, joins, picks characters and starts.
+7. More maps.

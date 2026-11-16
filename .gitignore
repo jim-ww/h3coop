@@ -2,3 +2,4 @@
 .vcpkg-cache/
 out/
 .re/
+.re-src/
