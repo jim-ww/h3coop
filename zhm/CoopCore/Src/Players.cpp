@@ -255,6 +255,28 @@ int Players::LocalMultiplayerSlot() {
     return -1;
 }
 
+int Players::SlotOfEntityRef(void* p_Entity) {
+    if (!p_Entity) {
+        return -1;
+    }
+
+    for (int i = 0; i < 4; ++i) {
+        if (EntityRef(i) == p_Entity) {
+            return i;
+        }
+    }
+
+    return -1;
+}
+
+void* Players::NetPlayer(int p_Slot) {
+    if (!Globals::PlayerRegistry || p_Slot < 0 || p_Slot >= 4) {
+        return nullptr;
+    }
+
+    return Globals::PlayerRegistry->m_aPlayerData[p_Slot].m_Controller.m_pNetPlayer;
+}
+
 int Players::MovementIndex(int p_Slot, const char* p_Class, bool* p_Current) {
     const auto s_Hitman = reinterpret_cast<uintptr_t>(Hitman(p_Slot));
     if (!s_Hitman) {

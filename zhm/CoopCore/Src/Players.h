@@ -25,6 +25,12 @@ namespace Players {
     // The local player's slot in a multiplayer session, or -1.
     int LocalMultiplayerSlot();
 
+    // The slot whose Hitman entity a ZEntityRef points at, or -1.
+    int SlotOfEntityRef(void* p_Entity);
+
+    // A slot's ZNetPlayer, or null.
+    void* NetPlayer(int p_Slot);
+
     // A Hitman's movement mode index by class name (e.g.
     // "ZHM5MovementLocomotion"), or -1; and whether it is the current one.
     int MovementIndex(int p_Slot, const char* p_Class, bool* p_Current = nullptr);
