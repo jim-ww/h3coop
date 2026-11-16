@@ -45,9 +45,10 @@ COOP_EXPORT void CoopCore_Load(const CoopHost* p_Host) {
     Log("[CoopProbe] core loaded");
 }
 
+// The core is not freed after this (see CoopProbe::UnloadCore), so the hooks'
+// trampolines stay valid for threads still inside them.
 COOP_EXPORT void CoopCore_Unload() {
     MH_DisableHook(MH_ALL_HOOKS);
-    MH_Uninitialize();
     CrashLog::Uninstall();
     LobbyJoin::SetHost(nullptr);
     Log("[CoopProbe] core unloaded");

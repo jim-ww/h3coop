@@ -3,7 +3,8 @@
 // The interface between CoopProbe, the SDK plugin that stays loaded, and
 // CoopCore, which CoopProbe loads from mods/coop/CoopCore.dll and reloads
 // whenever that file changes. Everything the core changes in the game it
-// undoes in CoopCore_Unload.
+// undoes in CoopCore_Unload; an unloaded core stays in memory, so hooks it
+// disabled stay safe for threads still running them.
 struct CoopHost {
     // The game's GameLobbyJoinRequested_t callback, caught at startup, or null.
     void* m_JoinCallback;

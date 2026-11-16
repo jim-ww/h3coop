@@ -277,11 +277,11 @@ void CoopProbe::UnloadCore() {
         return;
     }
 
+    // The old core stays in memory: game threads may still be running its
+    // hooks, which it only disables.
     std::lock_guard s_Lock(m_CoreMutex);
     m_CoreUnload();
-    FreeLibrary(m_Core);
     m_Core = nullptr;
-    DeleteFileA(m_CoreCopy.c_str());
 }
 
 void CoopProbe::OnFrameUpdate(const SGameUpdateEvent& p_UpdateEvent) {

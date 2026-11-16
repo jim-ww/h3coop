@@ -50,8 +50,9 @@ namespace {
 
         s_Seen[s_SeenCount++] = s_Address;
         const auto* s_Record = p_Info->ExceptionRecord;
+        const auto s_Access = s_Record->ExceptionInformation[0];
         Log("[CoopProbe] access violation {} address {:#x}, stack:",
-            s_Record->ExceptionInformation[0] == 1 ? "writing" : "reading", s_Record->ExceptionInformation[1]);
+            s_Access == 1 ? "writing" : s_Access == 8 ? "executing" : "reading", s_Record->ExceptionInformation[1]);
 
         CONTEXT s_Context = *p_Info->ContextRecord;
 
