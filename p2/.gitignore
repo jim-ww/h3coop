@@ -2,4 +2,4 @@
 coop.cmd
 coop.out
 coop-types.json
-vkd3d-proton.cache*
+vkd3d-proton*.cache*
