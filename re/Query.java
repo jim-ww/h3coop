@@ -40,7 +40,7 @@ public class Query extends GhidraScript {
 
     private void answer(String[] args) throws Exception {
         if (args.length < 1) {
-            out.println("usage: decompile|xrefs|symbols|functions|field ...");
+            out.println("usage: decompile|xrefs|symbols|functions|disasm|field ...");
             return;
         }
 
@@ -83,6 +83,23 @@ public class Query extends GhidraScript {
                         out.println(symbol.getAddress() + " " + name);
                         count++;
                     }
+                }
+            }
+            case "disasm" -> {
+                Address at = address(args[1]);
+                int count = args.length > 2 ? Integer.decode(args[2]) : 40;
+                for (int i = 0; i < count; i++) {
+                    Instruction instruction = getInstructionAt(at);
+                    if (instruction == null) {
+                        disassemble(at);
+                        instruction = getInstructionAt(at);
+                    }
+                    if (instruction == null) {
+                        out.println(at + " ?");
+                        break;
+                    }
+                    out.println(at + " " + instruction);
+                    at = instruction.getMaxAddress().add(1);
                 }
             }
             case "functions" -> {
