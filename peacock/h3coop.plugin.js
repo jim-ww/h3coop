@@ -5,6 +5,8 @@
 // - answers multiplayer menu requests for game modes other than versus
 // - matchmaking by game mode (RegisterToMode), which Peacock lacks: players
 //   looking for the same mode are paired, the first one hosts
+// - adds "Co-op: The Final Test" to the sniper page: The Final Test with a
+//   second Hitman (the CoopFinalTest mod) in its multiplayer mode
 // - logs every multiplayer request and response, to map the co-op flow
 
 const { menuSystemDatabase } = require("@peacockproject/core/menus/menuSystem")
@@ -15,6 +17,7 @@ const { getMultiplayerLoadoutData } = require("@peacockproject/core/multiplayer/
 const { generateUserCentric } = require("@peacockproject/core/contracts/dataGen")
 const { getUserData } = require("@peacockproject/core/databaseHandler")
 const { enqueuePushMessage } = require("@peacockproject/core/eventHandler")
+const { hitsCategoryService } = require("@peacockproject/core/contracts/hitsCategoryService")
 const { log, LogLevel } = require("@peacockproject/core/loggingInterop")
 const { randomUUID } = require("crypto")
 
@@ -22,6 +25,12 @@ const TAG = "h3coop"
 
 const SNIPER_PAGE = "menusystem/pages/gamemodes/gamemodesniper_page.json"
 const SNIPER_PAGE_JSON = {"id":"gamemodesniper_root","controller":"list","children":[{"controller":"category","id":"category_controller","view":"menu3.containers.ScrollingTabsContainer","direction":"horizontal","data":{"direction":"horizontal","topnavigation":{"title":"$loc UI_MENU_PAGE_HUB_GAMEMODES","icon":"mission"}},"children":[{"view":"menu3.basic.CategoryElement","controller":"categoryitem","data":{"title":"$loc UI_SNIPER_CHALLENGE_TITLE","icon":"sniperrifle"},"children":[{"controller":"container","id":"statusline_container","view":"menu3.containers.ListContainer","direction":"horizontal","data":{"direction":"horizontal"},"row":4.92,"col":0,"selectable":false,"pressable":false,"children":[]},{"id":"hitscategory_container","controller":"context","view":"menu3.containers.SimpleButtonTileScrollingListContainer","row":4.25,"nrows":0.5,"ncols":10,"direction":"horizontal","data":{"direction":"horizontal","scrollbarspaceoffset":-440},"children":{"$each $.data.Data.Hits":{"$datacontext":{"in":"$.","datavalues":{"Contract":"$.UserCentricContract.Contract","ResourceAvailability":"$availabilityofusercentriccontract $.UserCentricContract","ShowFlatWarning":{"$and":["$isvractive","$not $isvrsupportedincontract $.UserCentricContract.Contract"]},"ShowVRIcon":{"$and":["$isvractive","$isvrsupportedincontract $.UserCentricContract.Contract"]},"ShowNoVRIcon":{"$and":["$isvractive","$not $isvrsupportedincontract $.UserCentricContract.Contract"]}},"do":{"id":"$formatstring {$.UserCentricContract.Contract.Metadata.Title}_button","view":"menu3.basic.SimpleButtonTile","controller":"contextitem","nrows":0.5,"ncols":2,"data":{"title":"$loc $formatstring UI_{$.UserCentricContract.Contract.Metadata.Location}_CITY","header":"$loc $.UserCentricContract.Contract.Metadata.Title","_icon":{"$include":{"$path":"menusystem/elements/contract/data/contract_icon.json"}},"availability":"$.ResourceAvailability.Availability"},"actions":{"select":{"replace-children":{"target":"statusline_container","children":{"$include":{"$path":"menusystem/elements/contract/data/contract_statusline.json"}}},"call":{"onmenuframe":true,"method":"setBackground","args":{"$include":{"$path":"menusystem/elements/contract/data/contract_backgroundimage.json"}}}},"deselect":{"replace-children":{"target":"statusline_container","children":[]}},"accept":{"$if":{"$condition":{"$include":{"$path":"menusystem/data/issnipermultiplayeravailable.json"}},"$then":{"$if $not $eq($.ResourceAvailability.State,available)":{"$then":{"$include":{"$path":"menusystem/actions/availability/not_available_action.json"}}}},"$else":{"$include":{"$path":"menusystem/elements/contract/actions/contract_gotoplanning.json"}}}}},"children":[{"id":"sub_list","controller":"list","view":"menu3.containers.ScrollingListContainer","nrows":0.5,"ncols":10,"direction":"horizontal","data":{"direction":"horizontal","scrollbarspaceoffset":-440},"children":[{"$datacontext":{"in":"$.","datavalues":{"Contract":"$.Contract","ResourceAvailability":"$.ResourceAvailability","EngineMode":"$.Contract.Metadata.Enginemodes[0]"},"do":{"$include":{"$path":"menusystem/pages/gamemodes/contentsniper/button_contractmode.json"}}}},{"$datacontext":{"in":"$.","datavalues":{"Contract":"$.Contract","ResourceAvailability":"$.ResourceAvailability","EngineMode":"$.Contract.Metadata.Enginemodes[1]"},"do":{"$include":{"$path":"menusystem/pages/gamemodes/contentsniper/button_contractmode.json"}}}}]}]}}}}}]}]}]}
+
+// A sniper-type contract, since that is the type whose co-op flow works. It
+// keeps the sniper map's location and rifles: Peacock's sniper planning looks
+// the rifles up in that location's mastery. Player one ("Stone", empty id)
+// plays the level's own Hitman; player two ("Knight") the mod's second one.
+const COOP_FINAL_TEST = {"Data":{"EnableSaving":false,"Objectives":[{"Definition":{"Context":{"KilledActors":[],"Targets":["579f2544-1970-4865-afa3-ad4566e5f98d"]},"Scope":"hit","States":{"Start":{"Kill":{"Condition":{"$eq":["$Value.RepositoryId","579f2544-1970-4865-afa3-ad4566e5f98d"]},"Transition":"Success"}}}},"Id":"045c7a1b-0324-4cf1-8814-71e893287a41","Primary":true,"BriefingText":"$loc UI_CONTRACT_POLARBEAR_GRADUATION_OBJ_KILL","Type":"statemachine","HUDTemplate":{"display":{"$loc":{"key":"UI_CONTRACT_GENERAL_OBJ_KILL","data":"$($repository 579f2544-1970-4865-afa3-ad4566e5f98d).Name"}}}}],"Bricks":[],"GameChangers":[],"EngineModesBricks":[{"Mode":"singleplayer","Bricks":[]},{"Mode":"multiplayer","Bricks":["assembly:/_pro/scenes/missions/thefacility/h3coop_multiplayer_polarbear_005.brick"]}]},"Metadata":{"CreatorUserId":"fadb923c-e6bb-4283-a537-eb4d1150262e","IsPublished":true,"TileImage":[{"Mode":"singleplayer","Image":"images/contracts/hawk/tile.jpg"},{"Mode":"multiplayer","Image":"images/contracts/hawk/tile_mp.jpg"}],"BriefingVideo":[{"Mode":"singleplayer","VideoId":"briefing_hawk"},{"Mode":"multiplayer","VideoId":"briefing_hawk_stoneknight"}],"BackgroundImage":[{"Mode":"singleplayer","Image":"images/contracts/hawk/tile_background.jpg"},{"Mode":"multiplayer","Image":"images/contracts/hawk/tile_background.jpg"}],"DebriefingVideo":"debriefing_hawk","Location":"LOCATION_AUSTRIA","Title":"Co-op: The Final Test","CodeName_Hint":"h3coop_FinalTest","ScenePath":"assembly:/_PRO/Scenes/Missions/TheFacility/_Scene_Mission_Polarbear_Module_005.entity","Description":"The Final Test for two players.","Id":"7c0a1d4e-3b2f-4e6a-9c8d-1f2e3a4b5c6d","CreationTimestamp":"2014-04-04T09:41:25.473Z","LastUpdate":"2021-03-16T13:08:04.6617819Z","Type":"sniper","Release":"2.0.x","Gamemodes":["sniper"],"Enginemodes":["singleplayer","multiplayer"],"CharacterSetup":[{"Mode":"singleplayer","Characters":[{"Name":"47","Id":"44eba719-4d3a-4f27-9437-3f29821934b3","MandatoryLoadout":["FIREARMS_SC_HERO_SNIPER_HM"]}]},{"Mode":"multiplayer","Characters":[{"Name":"Stone","Id":"00000000-0000-0000-0000-000000000000","MandatoryLoadout":["FIREARMS_SC_HERO_SNIPER_STONE"]},{"Name":"Knight","Id":"a6e8cd0e-e991-4765-9fa7-26bca77d5146","MandatoryLoadout":["FIREARMS_SC_HERO_SNIPER_KNIGHT"]}]}],"Modules":[],"Entitlements":["LOCATION_AUSTRIA"]},"UserData":{}}
 
 const SNIPER_CONTRACTS = {
     "4c3f0d4c-6c1d-4a0e-9a37-6b8f3d6a1001": ["ff9f46cf-00bd-4c12-b887-eac491c3a96d", "UI_LOCATION_AUSTRIA_CITY"], // The Last Yardbird
@@ -178,6 +187,11 @@ function loadoutData(req) {
 
 module.exports = function h3coop(controller) {
     configs.MultiplayerPresets.push(...sniperPresets)
+
+    controller.addMission(COOP_FINAL_TEST)
+    hitsCategoryService.hitsCategories.for("Sniper").tap(TAG, (contracts) => {
+        contracts.push(COOP_FINAL_TEST.Metadata.Id)
+    })
 
     menuSystemDatabase.hooks.getDatabaseDiff.tap(TAG, (list, gameVersion) => {
         if (gameVersion === "h3") {
