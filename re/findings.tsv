@@ -5,3 +5,5 @@
 0x1402e4c30	function	ZHitman5::h3coop_GetFlagEntity	Slot 0x208 of ZHitman5's interface at +0x320. Returns the entity ref at [this+0x7a8]+0xd0 only while bit 0x10000000 of [this+0xb08] (ZHitman5+0xe28) is set, else empty.
 0x140c56050	function	h3coop::ReportMissingMatchResources	Reports missing resources for a match: (self, TArray<ZString>* missing, ?, ?).
 0x140d21870	function	h3coop::RequiredMatchResources	Lists resources a match's contract needs into TArray<ZString>* out. Empty list makes a joining game leave.
+0x140115750	function	h3coop::CreatePlayerGhostReplicas	Creates a ZPlayerCharacterGhostReplica for each player owned by this machine (sends that player's character state).
+0x1402e5770	function	h3coop::HitmanUpdate	Per-frame Hitman update: asks the current movement mode at ZHitman5+0xAA0 (vcall +0x58) for the new transform and applies it.
