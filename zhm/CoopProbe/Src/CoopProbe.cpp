@@ -1,6 +1,7 @@
 #include "CoopProbe.h"
 
 #include "Logging.h"
+#include "GuardedCalls.h"
 #include "MissingResources.h"
 
 #include <Glacier/SGameUpdateEvent.h>
@@ -187,6 +188,7 @@ void CoopProbe::Init() {
     m_ExceptionHandler = AddVectoredExceptionHandler(1, OnException);
     LobbyJoin::Install();
     MissingResources::Install();
+    GuardedCalls::Install();
 }
 
 void CoopProbe::OnEngineInitialized() {
