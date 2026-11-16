@@ -11,6 +11,9 @@ namespace Memory {
     bool Read(uintptr_t p_Address, void* p_Out, size_t p_Size);
     bool Write(uintptr_t p_Address, const void* p_Data, size_t p_Size);
 
+    // Calls a function with up to four integer arguments; false if it faults.
+    bool Call(uintptr_t p_Function, const uintptr_t (&p_Args)[4], uintptr_t& p_Result);
+
     // The MSVC RTTI class name of the object at an address, or empty.
     std::string ClassName(uintptr_t p_Object);
 

@@ -24,10 +24,21 @@
 //   watch <addr> [bytes]        log every instruction writing there (8 bytes)
 //   unwatch                     stop, and list the writers with call stacks
 //   where <addr>                module+offset of an address
+//   actions <slot> [radius]     registered actions near a player's Hitman
+//                               (default 5 m) with their prompt flags
+//   hook <addr>                 count calls to a function, the objects it
+//                               runs on and its callers (see Probe.h)
+//   hooks                       what the hooks saw since last asked
+//   unhook <addr>|all           remove hooks
+//   scan <value>                where the game's writable data holds a
+//                               pointer-sized value (first 64)
+//   call <addr> [args...]       call a function with up to four integer
+//                               arguments (address expressions), print rax
 //
 // Addresses add and subtract terms: numbers (0x.. hex or decimal), "exe" (the
-// game's base), "hitmanN" (player slot N's ZHitman5), "entityN" (its entity),
-// "spatialN" (its ZSpatialEntity; position at +0x44) and "[expr]" (the pointer
+// game's base), "registry" (ZPlayerRegistry), "hitmanN" (player slot N's
+// ZHitman5), "entityN" (its entity), "spatialN" (its ZSpatialEntity;
+// position at +0x44) and "[expr]" (the pointer
 // stored at expr).
 namespace Commands {
     // Checks for coop.cmd now and then. Call on the game's main thread.

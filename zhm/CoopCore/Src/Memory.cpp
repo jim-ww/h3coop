@@ -20,6 +20,18 @@ namespace {
     }
 }
 
+bool Memory::Call(uintptr_t p_Function, const uintptr_t (&p_Args)[4], uintptr_t& p_Result) {
+    using Function_t = uintptr_t(__fastcall*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+
+    __try {
+        p_Result = reinterpret_cast<Function_t>(p_Function)(p_Args[0], p_Args[1], p_Args[2], p_Args[3]);
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 bool Memory::Read(uintptr_t p_Address, void* p_Out, size_t p_Size) {
     return GuardedCopy(p_Out, reinterpret_cast<const void*>(p_Address), p_Size);
 }

@@ -4,11 +4,15 @@
 #include "Log.h"
 #include "Memory.h"
 #include "Players.h"
+#include "Probe.h"
 #include "Types.h"
 #include "Watch.h"
 
+#include <Globals.h>
+
 #include <Windows.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -119,6 +123,11 @@ namespace {
                 return true;
             }
 
+            if (s_Word == "registry") {
+                p_Value = reinterpret_cast<uintptr_t>(Globals::PlayerRegistry);
+                return true;
+            }
+
             for (const char* s_Prefix : { "hitman", "entity", "spatial" }) {
                 const size_t s_Length = strlen(s_Prefix);
 
@@ -175,6 +184,102 @@ namespace {
         snprintf(s_Text, sizeof(s_Text), "%s+%#llx", s_Base ? s_Base + 1 : s_Name,
                  static_cast<unsigned long long>(p_Address - reinterpret_cast<uintptr_t>(s_Module)));
         return s_Text;
+    }
+
+    // Where the game's image stores a pointer-sized value.
+    std::vector<uintptr_t> Scan(uintptr_t p_Value) {
+        const auto s_Base = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+        const auto* s_Nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(s_Base + reinterpret_cast<const IMAGE_DOS_HEADER*>(s_Base)->e_lfanew);
+        const auto s_End = s_Base + s_Nt->OptionalHeader.SizeOfImage;
+        std::vector<uintptr_t> s_Found;
+        std::vector<uint8_t> s_Page(0x10000);
+
+        for (uintptr_t s_Address = s_Base; s_Address < s_End && s_Found.size() < 64; s_Address += s_Page.size()) {
+            MEMORY_BASIC_INFORMATION s_Info;
+            if (!VirtualQuery(reinterpret_cast<void*>(s_Address), &s_Info, sizeof(s_Info)) ||
+                !(s_Info.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE))) {
+                continue;
+            }
+
+            const size_t s_Size = s_Address + s_Page.size() > s_End ? s_End - s_Address : s_Page.size();
+            if (!Memory::Read(s_Address, s_Page.data(), s_Size)) {
+                continue;
+            }
+
+            for (size_t i = 0; i + 8 <= s_Size; i += 8) {
+                if (*reinterpret_cast<uintptr_t*>(&s_Page[i]) == p_Value) {
+                    s_Found.push_back(s_Address + i);
+                }
+            }
+        }
+
+        return s_Found;
+    }
+
+    // HITMAN3.exe 3.290.1: the action manager's TArray<ZHM5Action*> and the
+    // action fields the local player's prompt query filters on.
+    constexpr uintptr_t c_ActionManagerRva = 0x2FEC660;
+
+    std::string ReadString(uintptr_t p_ZString) {
+        uint32_t s_Length = 0;
+        uintptr_t s_Chars = 0;
+        char s_Text[64] = {};
+
+        if (!Memory::Read(p_ZString, s_Length) || !Memory::Read(p_ZString + 8, s_Chars) || !s_Chars) {
+            return {};
+        }
+
+        s_Length &= 0x3FFFFFFF;
+        Memory::Read(s_Chars, s_Text, s_Length < sizeof(s_Text) - 1 ? s_Length : sizeof(s_Text) - 1);
+        return s_Text;
+    }
+
+    // Actions whose prompt position is within a radius of a player's Hitman.
+    void Actions(int p_Slot, float p_Radius, std::ostream& p_Out) {
+        const auto s_Manager = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) + c_ActionManagerRva;
+        uintptr_t s_Begin = 0, s_End = 0;
+        float s_Hitman[3];
+        const auto s_Spatial = reinterpret_cast<uintptr_t>(Players::Spatial(p_Slot));
+
+        if (!s_Spatial || !Memory::Read(s_Spatial + 0x44, s_Hitman) ||
+            !Memory::Read(s_Manager + 8, s_Begin) || !Memory::Read(s_Manager + 16, s_End)) {
+            p_Out << "error: no Hitman or action manager\n";
+            return;
+        }
+
+        int s_Total = 0, s_Shown = 0;
+        for (uintptr_t s_Entry = s_Begin; s_Entry < s_End; s_Entry += 8, ++s_Total) {
+            uintptr_t s_Action = 0, s_Prompt = 0;
+            if (!Memory::Read(s_Entry, s_Action) || !s_Action) {
+                continue;
+            }
+
+            float s_Position[3] = {};
+            if (!Memory::Read(s_Action + 0xE0, s_Prompt) || !s_Prompt || !Memory::Read(s_Prompt + 0x44, s_Position)) {
+                Memory::Read(s_Action + 0x170, s_Position);
+            }
+
+            const float s_Dx = s_Position[0] - s_Hitman[0], s_Dy = s_Position[1] - s_Hitman[1], s_Dz = s_Position[2] - s_Hitman[2];
+            const float s_Distance = sqrtf(s_Dx * s_Dx + s_Dy * s_Dy + s_Dz * s_Dz);
+            if (s_Distance > p_Radius) {
+                continue;
+            }
+
+            uint32_t s_Type = 0;
+            uint8_t s_Visible = 0, s_Busy = 0;
+            Memory::Read(s_Action + 0x148, s_Type);
+            Memory::Read(s_Action + 0x88, s_Visible);
+            Memory::Read(s_Action + 0x192, s_Busy);
+
+            char s_Line[256];
+            snprintf(s_Line, sizeof(s_Line), "%#llx %.1fm type %#x visible %d busy %d %s %s\n",
+                     static_cast<unsigned long long>(s_Action), s_Distance, s_Type, s_Visible, s_Busy,
+                     ReadString(s_Action + 0x78).c_str(), Memory::ClassName(s_Action).c_str());
+            p_Out << s_Line;
+            ++s_Shown;
+        }
+
+        p_Out << s_Shown << " of " << s_Total << " actions\n";
     }
 
     bool Address(const std::string& p_Text, uintptr_t& p_Value, std::ostream& p_Out) {
@@ -290,6 +395,21 @@ namespace {
             return;
         }
 
+        if (s_Command == "hooks") {
+            for (const auto& s_Line : Probe::Report()) {
+                p_Out << s_Line << "\n";
+            }
+            return;
+        }
+
+        if (s_Command == "actions") {
+            int s_Slot = -1;
+            float s_Radius = 5.f;
+            s_Words >> s_Slot >> s_Radius;
+            Actions(s_Slot, s_Radius, p_Out);
+            return;
+        }
+
         if (s_Command == "players") {
             for (const auto& s_Line : Players::Describe()) {
                 p_Out << s_Line << "\n";
@@ -300,6 +420,55 @@ namespace {
         std::string s_Expression;
         s_Words >> s_Expression;
         uintptr_t s_Address;
+
+        if (s_Command == "call") {
+            uintptr_t s_Function, s_Args[4] = {}, s_Result;
+            std::string s_Arg;
+
+            if (!Address(s_Expression, s_Function, p_Out)) {
+                return;
+            }
+
+            for (int i = 0; i < 4 && s_Words >> s_Arg; ++i) {
+                if (!Address(s_Arg, s_Args[i], p_Out)) {
+                    return;
+                }
+            }
+
+            if (!Memory::Call(s_Function, s_Args, s_Result)) {
+                p_Out << "error: faulted\n";
+                return;
+            }
+
+            char s_Text[64];
+            snprintf(s_Text, sizeof(s_Text), "%#llx\n", static_cast<unsigned long long>(s_Result));
+            p_Out << s_Text;
+            return;
+        }
+
+        if (s_Command == "scan") {
+            if (!Address(s_Expression, s_Address, p_Out)) {
+                return;
+            }
+
+            for (const auto s_Found : Scan(s_Address)) {
+                p_Out << "exe+" << std::hex << s_Found - reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) << std::dec << "\n";
+            }
+            return;
+        }
+
+        if (s_Command == "unhook" && s_Expression == "all") {
+            Probe::UnhookAll();
+            p_Out << "unhooked all\n";
+            return;
+        }
+
+        if (s_Command == "hook" || s_Command == "unhook") {
+            if (Address(s_Expression, s_Address, p_Out)) {
+                p_Out << (s_Command == "hook" ? Probe::Hook(s_Address) : Probe::Unhook(s_Address)) << "\n";
+            }
+            return;
+        }
 
         if (s_Command != "read" && s_Command != "write" && s_Command != "class" && s_Command != "where") {
             p_Out << "error: unknown command\n";
