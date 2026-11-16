@@ -1,6 +1,7 @@
 #include "Commands.h"
 
 #include "HitmanUpdate.h"
+#include "Items.h"
 #include "Log.h"
 #include "Memory.h"
 #include "Players.h"
@@ -440,6 +441,12 @@ namespace {
             float s_Radius = 5.f;
             s_Words >> s_Slot >> s_Radius;
             Actions(s_Slot, s_Radius, p_Out);
+            return;
+        }
+
+        if (s_Command == "watchdrop") {
+            Items::g_WatchNextDrop = true;
+            p_Out << "watching the next item another player drops; unwatch to see its writers\n";
             return;
         }
 

@@ -6,6 +6,7 @@
 #include "GuardedCalls.h"
 #include "HitmanUpdate.h"
 #include "Items.h"
+#include "Net.h"
 #include "LobbyJoin.h"
 #include "Log.h"
 #include "MissingResources.h"
@@ -90,6 +91,7 @@ COOP_EXPORT void CoopCore_Load(const CoopHost* p_Host) {
 // trampolines stay valid for threads still inside them.
 COOP_EXPORT void CoopCore_Unload() {
     Watch::Stop();
+    Net::Stop();
     MH_DisableHook(MH_ALL_HOOKS);
     CrashLog::Uninstall();
     LobbyJoin::SetHost(nullptr);
@@ -110,6 +112,7 @@ COOP_EXPORT void CoopCore_Frame(float p_Seconds) {
     LobbyJoin::Update(s_Refresh);
     Commands::Update(p_Seconds);
     LeaveSpawnCover(p_Seconds);
+    Net::Update();
     Items::Update();
 
     // The players overview, logged when it changes, checked every 2 s.

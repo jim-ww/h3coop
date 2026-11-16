@@ -10,4 +10,8 @@ namespace Items {
     // Runs the removals Install() held back. Call each frame on the main
     // thread.
     void Update();
+
+    // Debugging: watch the state of the next item another player's Hitman
+    // drops (see Watch.h).
+    inline bool g_WatchNextDrop = false;
 }
