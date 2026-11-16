@@ -41,6 +41,19 @@ namespace {
         }
     }
 
+    // The lists hold 16-byte entries of a type not known yet (not strings), so
+    // they are logged as raw words.
+    void LogEntries(TArray<ZString>* p_List) {
+        if (!p_List) {
+            return;
+        }
+
+        for (auto& s_Entry : *p_List) {
+            const auto* s_Words = reinterpret_cast<const uint64_t*>(&s_Entry);
+            Logger::Info("[CoopProbe]   {:016x} {:016x}", s_Words[0], s_Words[1]);
+        }
+    }
+
     void Flush() {
         const auto s_Loggers = GetLoggers();
         for (size_t i = 0; i < s_Loggers.Count; ++i) {
@@ -56,11 +69,7 @@ namespace {
         Logger::Info("[CoopProbe] required resources of {} @ {} (from HITMAN3.exe+{:#x}): {}",
                      ClassName(p_Source), p_Source, s_Caller, p_Out ? p_Out->size() : 0);
 
-        if (p_Out) {
-            for (auto& s_Path : *p_Out) {
-                Logger::Info("[CoopProbe]   {}", std::string_view(s_Path.c_str(), s_Path.size()));
-            }
-        }
+        LogEntries(p_Out);
 
         Flush();
         return s_Result;
@@ -73,11 +82,7 @@ namespace {
         Logger::Warn("[CoopProbe] the game reports {} missing resource(s) for the match (from HITMAN3.exe+{:#x}):",
                      p_Missing ? p_Missing->size() : 0, s_Caller);
 
-        if (p_Missing) {
-            for (auto& s_Path : *p_Missing) {
-                Logger::Warn("[CoopProbe]   {}", std::string_view(s_Path.c_str(), s_Path.size()));
-            }
-        }
+        LogEntries(p_Missing);
 
         Flush();
         g_Original(p_Self, p_Missing, p_Arg3, p_Arg4);
