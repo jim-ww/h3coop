@@ -4,6 +4,7 @@
 #include "Memory.h"
 #include "Players.h"
 #include "Types.h"
+#include "Watch.h"
 
 #include <Windows.h>
 
@@ -117,12 +118,13 @@ namespace {
                 return true;
             }
 
-            for (const char* s_Prefix : { "hitman", "entity" }) {
+            for (const char* s_Prefix : { "hitman", "entity", "spatial" }) {
                 const size_t s_Length = strlen(s_Prefix);
 
                 if (s_Word.size() == s_Length + 1 && s_Word.compare(0, s_Length, s_Prefix) == 0 && isdigit(s_Word.back())) {
                     const int s_Slot = s_Word.back() - '0';
-                    void* s_Pointer = s_Prefix[0] == 'h' ? Players::Hitman(s_Slot) : Players::Entity(s_Slot);
+                    void* s_Pointer = s_Prefix[0] == 'h' ? Players::Hitman(s_Slot) :
+                        s_Prefix[0] == 'e' ? Players::Entity(s_Slot) : Players::Spatial(s_Slot);
 
                     if (!s_Pointer) {
                         p_Error = s_Word + " has no object";
@@ -198,6 +200,38 @@ namespace {
 
         if (s_Command == "types") {
             p_Out << Types::Dump(FilePath("-types.json").c_str()) << "\n";
+            return;
+        }
+
+        if (s_Command == "unwatch") {
+            for (const auto& s_Line : Watch::Stop()) {
+                p_Out << s_Line << "\n";
+            }
+            return;
+        }
+
+        if (s_Command == "watch") {
+            std::string s_Target;
+            int s_Size = 8;
+            s_Words >> s_Target >> s_Size;
+            uintptr_t s_Address;
+
+            if (Address(s_Target, s_Address, p_Out)) {
+                p_Out << Watch::Start(s_Address, s_Size) << "\n";
+            }
+            return;
+        }
+
+        if (s_Command == "move") {
+            int s_Slot = -1;
+            float s_X, s_Y, s_Z;
+
+            if (!(s_Words >> s_Slot >> s_X >> s_Y >> s_Z)) {
+                p_Out << "error: move <slot> <x> <y> <z>\n";
+            }
+            else {
+                p_Out << (Players::Move(s_Slot, s_X, s_Y, s_Z) ? "moved\n" : "error: cannot move\n");
+            }
             return;
         }
 

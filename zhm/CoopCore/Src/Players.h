@@ -11,4 +11,9 @@ namespace Players {
     // Player slot N's ZHitman5 and its entity, or null.
     void* Hitman(int p_Slot);
     void* Entity(int p_Slot);
+    void* Spatial(int p_Slot); // its ZSpatialEntity
+
+    // Puts player slot N's Hitman at a world position, keeping its rotation,
+    // through its m_mTransform property.
+    bool Move(int p_Slot, float p_X, float p_Y, float p_Z);
 }

@@ -157,3 +157,27 @@ void* Players::Entity(int p_Slot) {
         return nullptr;
     }
 }
+
+void* Players::Spatial(int p_Slot) {
+    if (!Globals::PlayerRegistry || p_Slot < 0 || p_Slot >= 4 || !Entity(p_Slot)) {
+        return nullptr;
+    }
+
+    return Globals::PlayerRegistry->m_aPlayerData[p_Slot].m_Controller.m_HitmanEntity.QueryInterface<ZSpatialEntity>();
+}
+
+bool Players::Move(int p_Slot, float p_X, float p_Y, float p_Z) {
+    if (!Globals::PlayerRegistry || p_Slot < 0 || p_Slot >= 4 || !Entity(p_Slot)) {
+        return false;
+    }
+
+    auto& s_Hitman = Globals::PlayerRegistry->m_aPlayerData[p_Slot].m_Controller.m_HitmanEntity;
+    const auto* s_Spatial = s_Hitman.QueryInterface<ZSpatialEntity>();
+    if (!s_Spatial) {
+        return false;
+    }
+
+    auto s_Transform = s_Spatial->GetObjectToWorldMatrix().ToMatrix43();
+    s_Transform.Trans = { p_X, p_Y, p_Z };
+    return s_Hitman.SetProperty("m_mTransform", s_Transform);
+}

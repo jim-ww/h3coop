@@ -10,11 +10,15 @@
 //   read <addr> [bytes]         hex dump (default 64 bytes)
 //   write <addr> <hex bytes>    write bytes, e.g. "write hitman1+0xe28 00000010"
 //   class <addr>                RTTI class of the object at addr
+//   move <slot> <x> <y> <z>     put a player's Hitman somewhere
+//   watch <addr> [bytes]        log every instruction writing there (8 bytes)
+//   unwatch                     stop, and list the writers with call stacks
 //   where <addr>                module+offset of an address
 //
 // Addresses add and subtract terms: numbers (0x.. hex or decimal), "exe" (the
-// game's base), "hitmanN" (player slot N's ZHitman5), "entityN" (its entity)
-// and "[expr]" (the pointer stored at expr).
+// game's base), "hitmanN" (player slot N's ZHitman5), "entityN" (its entity),
+// "spatialN" (its ZSpatialEntity; position at +0x44) and "[expr]" (the pointer
+// stored at expr).
 namespace Commands {
     // Checks for coop.cmd now and then. Call on the game's main thread.
     void Update(float p_Seconds);

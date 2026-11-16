@@ -7,6 +7,7 @@
 #include "Log.h"
 #include "MissingResources.h"
 #include "Players.h"
+#include "Watch.h"
 
 #include <IModSDK.h>
 
@@ -48,6 +49,7 @@ COOP_EXPORT void CoopCore_Load(const CoopHost* p_Host) {
 // The core is not freed after this (see CoopProbe::UnloadCore), so the hooks'
 // trampolines stay valid for threads still inside them.
 COOP_EXPORT void CoopCore_Unload() {
+    Watch::Stop();
     MH_DisableHook(MH_ALL_HOOKS);
     CrashLog::Uninstall();
     LobbyJoin::SetHost(nullptr);
