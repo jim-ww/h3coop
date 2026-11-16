@@ -6,6 +6,9 @@
 // waits for these.
 //
 //   players                     the player overview
+//   freeze                      hold the game until coop-<Steam ID>.thaw
+//                               appears (cmd.sh N --thaw); zhm/build.sh does
+//                               this around a build
 //   types                       the type registry to coop-<Steam ID>-types.json
 //   read <addr> [bytes]         hex dump (default 64 bytes)
 //   write <addr> <hex bytes>    write bytes, e.g. "write hitman1+0xe28 00000010"

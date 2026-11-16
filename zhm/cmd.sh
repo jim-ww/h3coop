@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs CoopCore commands (see CoopCore/Src/Commands.h) in a running game and
 # prints the results. Usage: cmd.sh 1|2 "command" ["command" ...]
+# cmd.sh 1|2 --thaw lets a game frozen by "freeze" go on.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 
@@ -15,6 +16,11 @@ shift
 # Both games run in Retail/; their files carry the player's Steam ID.
 id=$(sed -n 's/^account_steamid=//p' "$settings/configs.user.ini")
 base="$here/../Retail/coop-$id"
+
+if [ "${1:-}" = --thaw ]; then
+    touch "$base.thaw"
+    exit 0
+fi
 
 # One command batch per game at a time; the answer file is shared.
 exec 9> "$base.lock"

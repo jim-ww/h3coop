@@ -23,6 +23,8 @@
 namespace {
     // Both games on one PC run in Retail/, so the files carry the player's
     // Steam ID: coop-<id>.cmd and coop-<id>.out next to HITMAN3.exe.
+    bool g_Freeze = false;
+
     std::string FilePath(const char* p_Extension) {
         using Interface_t = void*(__cdecl*)();
         using GetSteamId_t = uint64_t(__cdecl*)(void* p_Self);
@@ -441,6 +443,12 @@ namespace {
             return;
         }
 
+        if (s_Command == "freeze") {
+            g_Freeze = true;
+            p_Out << "freezing until " << FilePath(".thaw") << " appears\n";
+            return;
+        }
+
         if (s_Command == "players") {
             for (const auto& s_Line : Players::Describe()) {
                 p_Out << s_Line << "\n";
@@ -607,4 +615,20 @@ void Commands::Update(float p_Seconds) {
     s_Out << "-- done\n";
 
     std::ofstream(FilePath(".out"), std::ios::app) << s_Out.str();
+
+    // Holds the game's main thread (and with it most of the game) while a
+    // build runs; at most ten minutes.
+    if (g_Freeze) {
+        g_Freeze = false;
+        const auto s_Thaw = FilePath(".thaw");
+        DeleteFileA(s_Thaw.c_str());
+        Log("[CoopProbe] frozen");
+
+        for (int i = 0; i < 6000 && GetFileAttributesA(s_Thaw.c_str()) == INVALID_FILE_ATTRIBUTES; ++i) {
+            Sleep(100);
+        }
+
+        DeleteFileA(s_Thaw.c_str());
+        Log("[CoopProbe] thawed");
+    }
 }
