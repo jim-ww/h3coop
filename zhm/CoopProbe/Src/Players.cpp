@@ -20,7 +20,7 @@ namespace {
         float m_Position[3];
     };
 
-    constexpr int c_MaxSlots = 8;
+    constexpr int c_MaxSlots = 4;
 
     // Reads the registry without C++ objects, so faults can be caught.
     int ReadSlots(Slot* p_Slots) {
@@ -32,11 +32,8 @@ namespace {
                 return 0;
             }
 
-            for (auto& s_Data : s_Registry->m_PlayerData) {
-                if (s_Count == c_MaxSlots) {
-                    break;
-                }
-
+            // The fixed array holds every player; m_PlayerData only some.
+            for (auto& s_Data : s_Registry->m_aPlayerData) {
                 auto& s_Slot = p_Slots[s_Count++];
                 const auto& s_Controller = s_Data.m_Controller;
                 s_Slot.m_PlayerId = s_Data.m_nPlayerId;
