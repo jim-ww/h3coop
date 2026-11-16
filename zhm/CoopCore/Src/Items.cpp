@@ -35,11 +35,13 @@ namespace {
     // another player's Hitman drops the item itself, driven by that player's
     // replicated input (0x1408C31F0, (controller*, TArray<{ZEntityRef,
     // item}>*)), and the removal would then take away the dropped item. The
-    // removal waits a moment and is skipped when the item was dropped.
+    // removal waits a moment and is skipped when the item was dropped shortly
+    // before or meanwhile.
     constexpr uintptr_t c_InventoryReadRva = 0x748830;
     constexpr uintptr_t c_DropRva = 0x8C31F0;
     constexpr uintptr_t c_RemoveFromHandRva = 0x8C7E60;
     constexpr ULONGLONG c_RemoveDelayMs = 1500;
+    constexpr ULONGLONG c_DropMemoryMs = 15000; // the hand update can come seconds after the drop
 
     using Read_t = void(__fastcall*)(void* p_Inventory, void* p_Stream);
     using Drop_t = void(__fastcall*)(void* p_Controller, uintptr_t* p_Items);
@@ -159,7 +161,7 @@ void Items::Update() {
         std::lock_guard s_Lock(g_Mutex);
         std::erase_if(g_Removals, [&](const Removal& p_Removal) {
             const auto s_Dropped = g_Dropped.find(p_Removal.m_Item[0]);
-            if (s_Dropped != g_Dropped.end() && s_Dropped->second + c_RemoveDelayMs >= p_Removal.m_At) {
+            if (s_Dropped != g_Dropped.end()) {
                 return true;
             }
 
@@ -171,7 +173,7 @@ void Items::Update() {
             return true;
         });
 
-        std::erase_if(g_Dropped, [&](const auto& p_Entry) { return s_Now - p_Entry.second > 10 * c_RemoveDelayMs; });
+        std::erase_if(g_Dropped, [&](const auto& p_Entry) { return s_Now - p_Entry.second > c_DropMemoryMs; });
     }
 
     for (auto& s_Removal : s_Due) {
