@@ -158,6 +158,14 @@ void* Players::Entity(int p_Slot) {
     }
 }
 
+void* Players::EntityRef(int p_Slot) {
+    if (!Globals::PlayerRegistry || p_Slot < 0 || p_Slot >= 4) {
+        return nullptr;
+    }
+
+    return *reinterpret_cast<void**>(&Globals::PlayerRegistry->m_aPlayerData[p_Slot].m_Controller.m_HitmanEntity);
+}
+
 void* Players::Spatial(int p_Slot) {
     if (!Globals::PlayerRegistry || p_Slot < 0 || p_Slot >= 4 || !Entity(p_Slot)) {
         return nullptr;

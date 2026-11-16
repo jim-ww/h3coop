@@ -2,6 +2,8 @@
 
 #include "Players.h"
 
+#include <Glacier/ZSpatialEntity.h>
+
 #include <MinHook.h>
 #include <Windows.h>
 
@@ -9,6 +11,7 @@
 #include <intrin.h>
 #include <cstdio>
 #include <cstring>
+#include <tuple>
 
 #include "Log.h"
 
@@ -37,10 +40,63 @@ namespace {
         void* m_Frames[c_TraceFrames];
         int m_Count;
         int m_Hits;
+        float m_Last[3]; // the position after its latest write
     };
     Trace g_Traces[c_MaxTraces];
     std::atomic<int> g_TraceCount { 0 };
     std::atomic<int> g_Trace { -1 }; // the slot whose transform changes are traced
+
+    // HITMAN3.exe 3.290.1: ZEntityPropertyReplica reading received property
+    // values (slot 17) and applying interpolated ones each tick (slot 11); the
+    // replica's entity ref is at +0x60.
+    constexpr uintptr_t c_PropertyReadRva = 0x1002180;
+    constexpr uintptr_t c_PropertyTickRva = 0x1002840;
+    Update_t g_OriginalPropertyRead = nullptr;
+    Update_t g_OriginalPropertyTick = nullptr;
+    std::atomic<int> g_PropertyReads { 0 };
+    std::atomic<int> g_PropertyTicks { 0 };
+
+    // HITMAN3.exe 3.290.1: how far between samples an interpolated property
+    // has to be before the sample is applied as is instead of blended in.
+    constexpr uintptr_t c_InterpolationThresholdRva = 0x1FB9398;
+    std::atomic<int> g_Snap { -1 }; // the slot whose replicated properties are applied as is
+
+    bool IsSlotEntity(void* p_Replica, int p_Slot) {
+        if (p_Slot < 0) {
+            return false;
+        }
+
+        void* s_Object = *reinterpret_cast<void**>(static_cast<char*>(p_Replica) + 0x60);
+        return s_Object && s_Object == Players::EntityRef(p_Slot);
+    }
+
+    bool IsTracedEntity(void* p_Replica) {
+        return IsSlotEntity(p_Replica, g_Trace);
+    }
+
+    void __fastcall OnPropertyRead(void* p_Replica, void* p_B, void* p_C, void* p_D) {
+        if (IsTracedEntity(p_Replica)) {
+            ++g_PropertyReads;
+        }
+        g_OriginalPropertyRead(p_Replica, p_B, p_C, p_D);
+    }
+
+    void __fastcall OnPropertyTick(void* p_Replica, void* p_B, void* p_C, void* p_D) {
+        if (IsTracedEntity(p_Replica)) {
+            ++g_PropertyTicks;
+        }
+
+        if (!IsSlotEntity(p_Replica, g_Snap)) {
+            g_OriginalPropertyTick(p_Replica, p_B, p_C, p_D);
+            return;
+        }
+
+        auto* s_Threshold = reinterpret_cast<float*>(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) + c_InterpolationThresholdRva);
+        const float s_Saved = *s_Threshold;
+        *s_Threshold = 0.f;
+        g_OriginalPropertyTick(p_Replica, p_B, p_C, p_D);
+        *s_Threshold = s_Saved;
+    }
 
     thread_local int t_UpdatingSlot = -1;
     std::atomic<int> g_SkipTransform { -1 };
@@ -84,6 +140,7 @@ namespace {
     }
 
     void __fastcall OnTransformChanged(void* p_Spatial, void* p_B, void* p_C, void* p_D) {
+        Trace* s_Hit = nullptr;
         const int s_Traced = g_Trace;
         if (s_Traced >= 0 && p_Spatial == Players::Spatial(s_Traced)) {
             void* s_Frames[c_TraceFrames];
@@ -94,6 +151,7 @@ namespace {
             for (int i = 0; i < s_Known && !s_Found; ++i) {
                 if (g_Traces[i].m_Count == s_Count && !memcmp(g_Traces[i].m_Frames, s_Frames, s_Count * sizeof(void*))) {
                     ++g_Traces[i].m_Hits;
+                    s_Hit = &g_Traces[i];
                     s_Found = true;
                 }
             }
@@ -103,15 +161,27 @@ namespace {
                 memcpy(s_Trace.m_Frames, s_Frames, sizeof(s_Frames));
                 s_Trace.m_Count = s_Count;
                 s_Trace.m_Hits = 1;
+                s_Hit = &s_Trace;
             }
         }
 
         g_OriginalTransformChanged(p_Spatial, p_B, p_C, p_D);
+
+        if (s_Hit) {
+            const auto s_World = static_cast<ZSpatialEntity*>(p_Spatial)->GetObjectToWorldMatrix();
+            s_Hit->m_Last[0] = s_World.Trans.x;
+            s_Hit->m_Last[1] = s_World.Trans.y;
+            s_Hit->m_Last[2] = s_World.Trans.z;
+        }
     }
 }
 
 void HitmanUpdate::Install() {
     const auto s_Game = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+
+    // The threshold is a constant in read-only data; snapping changes it.
+    DWORD s_Protect;
+    VirtualProtect(reinterpret_cast<void*>(s_Game + c_InterpolationThresholdRva), sizeof(float), PAGE_READWRITE, &s_Protect);
     const auto s_Update = reinterpret_cast<void*>(s_Game + c_HitmanUpdateRva);
     const auto s_SetTransform = reinterpret_cast<void*>(s_Game + c_SetTransformRva);
 
@@ -124,6 +194,16 @@ void HitmanUpdate::Install() {
     if (MH_CreateHook(s_TransformChanged, reinterpret_cast<void*>(&OnTransformChanged), reinterpret_cast<void**>(&g_OriginalTransformChanged)) != MH_OK ||
         MH_EnableHook(s_TransformChanged) != MH_OK) {
         Logger::Warn("[CoopProbe] could not hook the transform change");
+    }
+
+    for (const auto [s_Rva, s_Detour, s_Original] : {
+             std::tuple { c_PropertyReadRva, reinterpret_cast<void*>(&OnPropertyRead), &g_OriginalPropertyRead },
+             std::tuple { c_PropertyTickRva, reinterpret_cast<void*>(&OnPropertyTick), &g_OriginalPropertyTick },
+         }) {
+        const auto s_Target = reinterpret_cast<void*>(s_Game + s_Rva);
+        if (MH_CreateHook(s_Target, s_Detour, reinterpret_cast<void**>(s_Original)) != MH_OK || MH_EnableHook(s_Target) != MH_OK) {
+            Logger::Warn("[CoopProbe] could not hook a property replica method");
+        }
     }
 
     if (MH_CreateHook(s_SetTransform, reinterpret_cast<void*>(&OnSetTransform), reinterpret_cast<void**>(&g_OriginalSetTransform)) != MH_OK ||
@@ -144,10 +224,15 @@ std::vector<std::string> HitmanUpdate::Report() {
 
     s_Lines.push_back("skipping slot " + std::to_string(g_Skip.load()) + ", transforms of slot " +
                       std::to_string(g_SkipTransform.load()) + " (" + std::to_string(g_TransformsSkipped.exchange(0)) + " skipped)");
+    s_Lines.push_back("traced slot's property replica: " + std::to_string(g_PropertyReads.exchange(0)) + " reads, " +
+                      std::to_string(g_PropertyTicks.exchange(0)) + " ticks");
+
     const auto s_Game = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
     const int s_Traces = g_TraceCount < c_MaxTraces ? g_TraceCount.load() : c_MaxTraces;
     for (int i = 0; i < s_Traces; ++i) {
-        std::string s_Line = "transform change x" + std::to_string(g_Traces[i].m_Hits) + ":";
+        char s_Position[64];
+        snprintf(s_Position, sizeof(s_Position), " to %.1f %.1f %.1f:", g_Traces[i].m_Last[0], g_Traces[i].m_Last[1], g_Traces[i].m_Last[2]);
+        std::string s_Line = "transform change x" + std::to_string(g_Traces[i].m_Hits) + s_Position;
         for (int j = 0; j < g_Traces[i].m_Count; ++j) {
             char s_Frame[32];
             const auto s_Address = reinterpret_cast<uintptr_t>(g_Traces[i].m_Frames[j]);
@@ -171,4 +256,8 @@ void HitmanUpdate::SkipTransform(int p_Slot) {
 void HitmanUpdate::TraceTransforms(int p_Slot) {
     g_TraceCount = 0;
     g_Trace = p_Slot;
+}
+
+void HitmanUpdate::Snap(int p_Slot) {
+    g_Snap = p_Slot;
 }

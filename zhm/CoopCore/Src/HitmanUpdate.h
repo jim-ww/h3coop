@@ -17,6 +17,10 @@ namespace HitmanUpdate {
     void Skip(int p_Slot);
     void SkipTransform(int p_Slot);
 
+    // Applies a slot's replicated properties as received instead of blending
+    // them from the current value (-1: none).
+    void Snap(int p_Slot);
+
     // Records the call stacks that change a slot's transform (-1: none).
     void TraceTransforms(int p_Slot);
 }

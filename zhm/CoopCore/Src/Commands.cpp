@@ -204,6 +204,14 @@ namespace {
             return;
         }
 
+        if (s_Command == "snap") {
+            int s_Slot = -1;
+            s_Words >> s_Slot;
+            HitmanUpdate::Snap(s_Slot);
+            p_Out << "applying replicated properties of slot " << s_Slot << " as received\n";
+            return;
+        }
+
         if (s_Command == "trace") {
             int s_Slot = -1;
             s_Words >> s_Slot;

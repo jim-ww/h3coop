@@ -15,6 +15,8 @@
 //                               with a slot, skip its updates (-1: none)
 //   transforms <slot>           skip only the transform the Hitman update
 //                               writes for a slot (-1: none)
+//   snap <slot>                 apply a slot's replicated properties as
+//                               received, without blending (-1: none)
 //   trace <slot>                record call stacks changing a slot's
 //                               transform; shown by "updates" (-1: stop)
 //   watch <addr> [bytes]        log every instruction writing there (8 bytes)
