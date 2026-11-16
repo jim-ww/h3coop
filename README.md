@@ -66,8 +66,8 @@ Works:
   spawn cover it never left; see `docs/replication.md`)
 
 Open:
-- items a client drops or picks up only change on one side (items are
-  host-owned; the client's own inventory changes are not applied)
+- the client cannot pick up, drop, interact, disguise or fight in melee;
+  NPCs do not see the client (see `docs/sync.md`)
 - the host crashes in movement code with two Hitmen; two checks are guarded
 - the client has crashed a few times without a logged cause; every
   exception is logged now
@@ -75,13 +75,9 @@ Open:
 
 ## Next
 
-1. Sync audit with `docs/replication.md` as the map: for each mechanic, find
-   which replica carries it and which machine owns it, then fix what one
-   side does not see:
-   - items: drop, pick up, throw, inventory
-   - NPC reactions to the client (sight, sounds, disguise), alarms
-   - knockouts, kills, bodies (drag, dump), disguises taken by the client
-   - doors and other interactions, objectives, mission end
+1. Sync: `docs/sync.md` lists what works and what is broken for the
+   client, the likely causes and the order to fix them
+   (`docs/replication.md` is the map of who owns what)
 2. The cause of the spawn cover, so the switch is not needed.
 3. The host crash in movement code (overlap and agility checks).
 4. Remove the contract shortcuts (Austria location, sniper rifles and
