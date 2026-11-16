@@ -1,3 +1,4 @@
 *.log
 coop.cmd
 coop.out
+coop-types.json

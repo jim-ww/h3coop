@@ -1,6 +1,7 @@
 #include "Commands.h"
 
 #include "Players.h"
+#include "Types.h"
 
 #include <Windows.h>
 
@@ -220,6 +221,11 @@ namespace {
         }
 
         p_Out << "> " << p_Line << "\n";
+
+        if (s_Command == "types") {
+            p_Out << Types::Dump("coop-types.json") << "\n";
+            return;
+        }
 
         if (s_Command == "players") {
             for (const auto& s_Line : Players::Describe()) {

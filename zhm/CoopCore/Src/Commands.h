@@ -6,6 +6,7 @@
 // "-- done". zhm/cmd.sh writes and waits for these.
 //
 //   players                     the player overview
+//   types                       the type registry to coop-types.json
 //   read <addr> [bytes]         hex dump (default 64 bytes)
 //   write <addr> <hex bytes>    write bytes, e.g. "write hitman1+0xe28 00000010"
 //   class <addr>                RTTI class of the object at addr
