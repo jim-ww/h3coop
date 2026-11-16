@@ -94,9 +94,6 @@ void MissingResources::Install() {
     const auto s_Report = reinterpret_cast<void*>(s_Game + c_ReportMissingRva);
     const auto s_Required = reinterpret_cast<void*>(s_Game + c_RequiredResourcesRva);
 
-    // The SDK has its own MinHook state in its DLL; this is a separate copy.
-    MH_Initialize();
-
     if (MH_CreateHook(s_Report, reinterpret_cast<void*>(&OnReportMissing), reinterpret_cast<void**>(&g_Original)) != MH_OK ||
         MH_EnableHook(s_Report) != MH_OK) {
         Logger::Warn("[CoopProbe] could not hook the missing resource report");

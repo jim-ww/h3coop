@@ -70,3 +70,19 @@ for name in "${mods[@]}"; do
     cp "$sdk/$build/Mods/$name/$name.dll" "$store/out/"
     echo "built $store/out/$name.dll"
 done
+
+# Install into this game. A changed CoopCore is picked up by the running games;
+# the rest needs a restart. Files are replaced by rename, so a running game
+# keeps its mapped copy intact.
+mods_dir="$store/../Retail/mods"
+mkdir -p "$mods_dir/coop"
+for name in "${mods[@]}"; do
+    dest="$mods_dir/$name.dll"
+    [ "$name" = CoopCore ] && dest="$mods_dir/coop/$name.dll"
+
+    if ! cmp -s "$store/out/$name.dll" "$dest"; then
+        cp "$store/out/$name.dll" "$dest.new"
+        mv -f "$dest.new" "$dest"
+        echo "installed $dest"
+    fi
+done

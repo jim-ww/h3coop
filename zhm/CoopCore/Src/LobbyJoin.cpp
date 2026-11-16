@@ -1,10 +1,11 @@
 #include "LobbyJoin.h"
 
+#include "CoreApi.h"
+
 #include "Logging.h"
 
 #include <Windows.h>
 
-#include <cstring>
 #include <mutex>
 
 namespace {
@@ -16,7 +17,6 @@ namespace {
         uint64_t m_SteamIdFriend;
     };
 
-    using RegisterCallback_t = void(__cdecl*)(void* p_Callback, int p_Id);
     using Interface_t = void*(__cdecl*)();
     using GetSteamId_t = uint64_t(__cdecl*)(void* p_Self);
     using DistanceFilter_t = void(__cdecl*)(void* p_Self, int p_Filter);
@@ -29,59 +29,10 @@ namespace {
     constexpr int c_DistanceWorldwide = 3;
     constexpr int c_MaxLobbies = 50;
 
-    RegisterCallback_t g_RegisterCallback = nullptr;
-    void* g_JoinCallback = nullptr;
+    const CoopHost* g_Host = nullptr;
 
     std::mutex g_LobbiesMutex;
     std::vector<LobbyJoin::Lobby> g_Lobbies;
-
-    void __cdecl OnRegisterCallback(void* p_Callback, int p_Id) {
-        if (p_Id == c_GameLobbyJoinRequested) {
-            g_JoinCallback = p_Callback;
-            Logger::Info("[CoopProbe] caught the game's lobby join callback");
-        }
-
-        g_RegisterCallback(p_Callback, p_Id);
-    }
-
-    // Points the game's import of a function at a replacement and returns the
-    // original.
-    void* PatchImport(const char* p_Dll, const char* p_Function, void* p_Replacement) {
-        auto* s_Base = reinterpret_cast<uint8_t*>(GetModuleHandleA(nullptr));
-        auto* s_Dos = reinterpret_cast<IMAGE_DOS_HEADER*>(s_Base);
-        auto* s_Nt = reinterpret_cast<IMAGE_NT_HEADERS*>(s_Base + s_Dos->e_lfanew);
-        const auto& s_Dir = s_Nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-
-        for (auto* s_Import = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(s_Base + s_Dir.VirtualAddress);
-             s_Import->Name; ++s_Import) {
-            if (_stricmp(reinterpret_cast<const char*>(s_Base + s_Import->Name), p_Dll) != 0) {
-                continue;
-            }
-
-            auto* s_Names = reinterpret_cast<IMAGE_THUNK_DATA*>(s_Base + s_Import->OriginalFirstThunk);
-            auto* s_Addresses = reinterpret_cast<IMAGE_THUNK_DATA*>(s_Base + s_Import->FirstThunk);
-
-            for (; s_Names->u1.AddressOfData; ++s_Names, ++s_Addresses) {
-                if (IMAGE_SNAP_BY_ORDINAL(s_Names->u1.Ordinal)) {
-                    continue;
-                }
-
-                const auto* s_Name = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(s_Base + s_Names->u1.AddressOfData);
-                if (strcmp(s_Name->Name, p_Function) != 0) {
-                    continue;
-                }
-
-                void* s_Original = reinterpret_cast<void*>(s_Addresses->u1.Function);
-                DWORD s_Protect;
-                VirtualProtect(&s_Addresses->u1.Function, sizeof(void*), PAGE_READWRITE, &s_Protect);
-                s_Addresses->u1.Function = reinterpret_cast<ULONGLONG>(p_Replacement);
-                VirtualProtect(&s_Addresses->u1.Function, sizeof(void*), s_Protect, &s_Protect);
-                return s_Original;
-            }
-        }
-
-        return nullptr;
-    }
 
     template <typename T>
     T SteamApi(const char* p_Name) {
@@ -89,18 +40,12 @@ namespace {
     }
 }
 
-void LobbyJoin::Install() {
-    g_RegisterCallback = reinterpret_cast<RegisterCallback_t>(
-        PatchImport("steam_api64.dll", "SteamAPI_RegisterCallback", reinterpret_cast<void*>(&OnRegisterCallback))
-    );
-
-    if (!g_RegisterCallback) {
-        Logger::Warn("[CoopProbe] could not hook SteamAPI_RegisterCallback, joining lobbies will not work");
-    }
+void LobbyJoin::SetHost(const CoopHost* p_Host) {
+    g_Host = p_Host;
 }
 
 bool LobbyJoin::HasCallback() {
-    return g_JoinCallback != nullptr;
+    return g_Host && g_Host->m_JoinCallback;
 }
 
 void LobbyJoin::Update(bool p_Refresh) {
@@ -184,9 +129,11 @@ std::vector<LobbyJoin::Lobby> LobbyJoin::Lobbies() {
 }
 
 void LobbyJoin::Join(const Lobby& p_Lobby) {
-    if (!g_JoinCallback) {
+    if (!HasCallback()) {
         return;
     }
+
+    void* s_Callback = g_Host->m_JoinCallback;
 
     Logger::Info("[CoopProbe] joining {}'s lobby {}", p_Lobby.m_OwnerName, p_Lobby.m_LobbyId);
 
@@ -195,6 +142,6 @@ void LobbyJoin::Join(const Lobby& p_Lobby) {
     // CCallbackBase vtable as MSVC lays it out: Run(void*, bool, SteamAPICall_t),
     // Run(void*), GetCallbackSizeBytes(). Run(void*) calls the game's handler.
     using Run_t = void(__fastcall*)(void* p_Self, void* p_Param);
-    const auto s_Run = (*static_cast<Run_t**>(g_JoinCallback))[1];
-    s_Run(g_JoinCallback, &s_Request);
+    const auto s_Run = (*static_cast<Run_t**>(s_Callback))[1];
+    s_Run(s_Callback, &s_Request);
 }

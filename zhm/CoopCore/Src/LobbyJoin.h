@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+struct CoopHost;
+
 // Joins another player's lobby the way an accepted invite does: the game's own
 // GameLobbyJoinRequested_t callback runs with the lobby and its owner. Steam
 // here is whatever implements the Steam API (on our LAN, the emulator); no
@@ -15,9 +17,8 @@ namespace LobbyJoin {
         std::string m_OwnerName;
     };
 
-    // Catches the game's callback registration; call before the game sets up
-    // its platform services.
-    void Install();
+    // Where the game's callback comes from: CoopProbe catches it at startup.
+    void SetHost(const CoopHost* p_Host);
 
     bool HasCallback();
 

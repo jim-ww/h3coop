@@ -66,7 +66,6 @@ namespace {
 }
 
 void GuardedCalls::Install() {
-    MH_Initialize();
     Guard(c_CharacterOverlapRva, reinterpret_cast<void*>(&OnCharacterOverlap), &g_CharacterOverlap, "character overlap check");
     Guard(c_AgilityCheckRva, reinterpret_cast<void*>(&OnAgilityCheck), &g_AgilityCheck, "agility check");
 }

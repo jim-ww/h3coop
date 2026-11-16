@@ -129,3 +129,29 @@ std::vector<std::string> Players::Describe() {
 
     return s_Lines;
 }
+
+void* Players::Hitman(int p_Slot) {
+    __try {
+        if (!Globals::PlayerRegistry || p_Slot < 0 || p_Slot >= 4) {
+            return nullptr;
+        }
+
+        return Globals::PlayerRegistry->m_aPlayerData[p_Slot].m_Controller.m_HitmanEntity.QueryInterface<ZHitman5>();
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+void* Players::Entity(int p_Slot) {
+    __try {
+        if (!Globals::PlayerRegistry || p_Slot < 0 || p_Slot >= 4) {
+            return nullptr;
+        }
+
+        return Globals::PlayerRegistry->m_aPlayerData[p_Slot].m_Controller.m_HitmanEntity.GetEntity();
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}

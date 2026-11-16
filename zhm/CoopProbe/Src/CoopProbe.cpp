@@ -1,9 +1,6 @@
 #include "CoopProbe.h"
 
-#include "Logging.h"
-#include "GuardedCalls.h"
-#include "Players.h"
-#include "MissingResources.h"
+#include "Log.h"
 
 #include <Glacier/SGameUpdateEvent.h>
 #include <Glacier/ZGameLoopManager.h>
@@ -12,26 +9,10 @@
 #include <Globals.h>
 
 #include <Windows.h>
-#include <imgui.h>
 
 #include <string>
 
 namespace {
-    // Logs are buffered; flush so each line survives a crash right after.
-    void Flush() {
-        const auto s_Loggers = GetLoggers();
-
-        for (size_t i = 0; i < s_Loggers.Count; ++i) {
-            s_Loggers.Loggers[i]->flush();
-        }
-    }
-
-    template <typename... Args>
-    void Log(spdlog::format_string_t<Args...> p_Format, const Args&... p_Args) {
-        Logger::Info(p_Format, p_Args...);
-        Flush();
-    }
-
     const char* ObjectTypeName(const ZDynamicObject& p_Object) {
         const auto* s_Type = p_Object.GetTypeID();
 
@@ -126,88 +107,97 @@ namespace {
         return s_Args.m_nBroken == 0;
     }
 
-    // Logs one stack frame as module+offset.
-    void LogFrame(int p_Index, uintptr_t p_Address) {
-        HMODULE s_Module = nullptr;
-        GetModuleHandleExA(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            reinterpret_cast<LPCSTR>(p_Address), &s_Module
-        );
+    constexpr int c_GameLobbyJoinRequested = 333;
 
-        char s_Name[MAX_PATH] = "?";
-        if (s_Module) {
-            GetModuleFileNameA(s_Module, s_Name, MAX_PATH);
+    using RegisterCallback_t = void(__cdecl*)(void* p_Callback, int p_Id);
+    RegisterCallback_t g_RegisterCallback = nullptr;
+    CoopHost g_Host {};
+
+    void __cdecl OnRegisterCallback(void* p_Callback, int p_Id) {
+        if (p_Id == c_GameLobbyJoinRequested) {
+            g_Host.m_JoinCallback = p_Callback;
+            Logger::Info("[CoopProbe] caught the game's lobby join callback");
         }
 
-        const char* s_Base = strrchr(s_Name, '\\');
-        Log("[CoopProbe]   #{} {}+{:#x}", p_Index, s_Base ? s_Base + 1 : s_Name, p_Address - reinterpret_cast<uintptr_t>(s_Module));
+        g_RegisterCallback(p_Callback, p_Id);
     }
 
-    // Logs access violations with the faulting call stack, so crashes can be
-    // located from the log alone. The game handles a few of these itself, and
-    // guarded calls fault every frame, so each faulting address is logged once;
-    // the last one before a crash matters.
-    LONG CALLBACK OnException(PEXCEPTION_POINTERS p_Info) {
-        static void* s_Seen[64] = {};
-        static int s_SeenCount = 0;
+    // Points the game's import of a function at a replacement and returns the
+    // original.
+    void* PatchImport(const char* p_Dll, const char* p_Function, void* p_Replacement) {
+        auto* s_Base = reinterpret_cast<uint8_t*>(GetModuleHandleA(nullptr));
+        auto* s_Dos = reinterpret_cast<IMAGE_DOS_HEADER*>(s_Base);
+        auto* s_Nt = reinterpret_cast<IMAGE_NT_HEADERS*>(s_Base + s_Dos->e_lfanew);
+        const auto& s_Dir = s_Nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
 
-        if (p_Info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) {
-            return EXCEPTION_CONTINUE_SEARCH;
-        }
-
-        void* s_Address = p_Info->ExceptionRecord->ExceptionAddress;
-        for (int i = 0; i < s_SeenCount; ++i) {
-            if (s_Seen[i] == s_Address) {
-                return EXCEPTION_CONTINUE_SEARCH;
-            }
-        }
-
-        if (s_SeenCount == 64) {
-            return EXCEPTION_CONTINUE_SEARCH;
-        }
-
-        s_Seen[s_SeenCount++] = s_Address;
-        const auto* s_Record = p_Info->ExceptionRecord;
-        Log("[CoopProbe] access violation {} address {:#x}, stack:",
-            s_Record->ExceptionInformation[0] == 1 ? "writing" : "reading", s_Record->ExceptionInformation[1]);
-
-        CONTEXT s_Context = *p_Info->ContextRecord;
-
-        for (int i = 0; i < 24 && s_Context.Rip; ++i) {
-            LogFrame(i, s_Context.Rip);
-
-            DWORD64 s_ImageBase;
-            const auto s_Function = RtlLookupFunctionEntry(s_Context.Rip, &s_ImageBase, nullptr);
-
-            if (!s_Function) {
-                // A leaf function: the return address is on top of the stack.
-                s_Context.Rip = *reinterpret_cast<DWORD64*>(s_Context.Rsp);
-                s_Context.Rsp += 8;
+        for (auto* s_Import = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(s_Base + s_Dir.VirtualAddress);
+             s_Import->Name; ++s_Import) {
+            if (_stricmp(reinterpret_cast<const char*>(s_Base + s_Import->Name), p_Dll) != 0) {
                 continue;
             }
 
-            PVOID s_HandlerData;
-            DWORD64 s_EstablisherFrame;
-            RtlVirtualUnwind(UNW_FLAG_NHANDLER, s_ImageBase, s_Context.Rip, s_Function, &s_Context, &s_HandlerData,
-                             &s_EstablisherFrame, nullptr);
+            auto* s_Names = reinterpret_cast<IMAGE_THUNK_DATA*>(s_Base + s_Import->OriginalFirstThunk);
+            auto* s_Addresses = reinterpret_cast<IMAGE_THUNK_DATA*>(s_Base + s_Import->FirstThunk);
+
+            for (; s_Names->u1.AddressOfData; ++s_Names, ++s_Addresses) {
+                if (IMAGE_SNAP_BY_ORDINAL(s_Names->u1.Ordinal)) {
+                    continue;
+                }
+
+                const auto* s_Name = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(s_Base + s_Names->u1.AddressOfData);
+                if (strcmp(s_Name->Name, p_Function) != 0) {
+                    continue;
+                }
+
+                void* s_Original = reinterpret_cast<void*>(s_Addresses->u1.Function);
+                DWORD s_Protect;
+                VirtualProtect(&s_Addresses->u1.Function, sizeof(void*), PAGE_READWRITE, &s_Protect);
+                s_Addresses->u1.Function = reinterpret_cast<ULONGLONG>(p_Replacement);
+                VirtualProtect(&s_Addresses->u1.Function, sizeof(void*), s_Protect, &s_Protect);
+                return s_Original;
+            }
         }
 
-        return EXCEPTION_CONTINUE_SEARCH;
+        return nullptr;
+    }
+
+    std::string CorePath() {
+        char s_Exe[MAX_PATH];
+        GetModuleFileNameA(nullptr, s_Exe, MAX_PATH);
+        std::string s_Path = s_Exe;
+        return s_Path.substr(0, s_Path.find_last_of('\\') + 1) + "mods\\coop\\CoopCore.dll";
+    }
+
+    bool WriteTime(const std::string& p_Path, FILETIME& p_Time) {
+        WIN32_FILE_ATTRIBUTE_DATA s_Data;
+
+        if (!GetFileAttributesExA(p_Path.c_str(), GetFileExInfoStandard, &s_Data)) {
+            return false;
+        }
+
+        p_Time = s_Data.ftLastWriteTime;
+        return true;
     }
 }
 
 void CoopProbe::Init() {
     Hooks::ZDynamicObject_Set_ZDynamicObject->AddDetour(this, &CoopProbe::OnSet);
     Hooks::ZDynamicPageController_Expand->AddDetour(this, &CoopProbe::OnExpand);
-    m_ExceptionHandler = AddVectoredExceptionHandler(1, OnException);
-    LobbyJoin::Install();
-    MissingResources::Install();
-    GuardedCalls::Install();
+
+    g_RegisterCallback = reinterpret_cast<RegisterCallback_t>(
+        PatchImport("steam_api64.dll", "SteamAPI_RegisterCallback", reinterpret_cast<void*>(&OnRegisterCallback))
+    );
+
+    if (!g_RegisterCallback) {
+        Logger::Warn("[CoopProbe] could not hook SteamAPI_RegisterCallback, joining lobbies will not work");
+    }
 }
 
 void CoopProbe::OnEngineInitialized() {
     const ZMemberDelegate<CoopProbe, void(const SGameUpdateEvent&)> s_Delegate(this, &CoopProbe::OnFrameUpdate);
     Globals::GameLoopManager->RegisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdateAlways);
+
+    LoadCore();
 
     if (!Globals::ZProfileServerPageProxyBase_m_aRouteMap) {
         Log("[CoopProbe] no menu route map, planning data will not be kept");
@@ -240,106 +230,102 @@ void CoopProbe::OnEngineInitialized() {
     }
 }
 
+void CoopProbe::LoadCore() {
+    const auto s_Path = CorePath();
+
+    if (!WriteTime(s_Path, m_CoreTime)) {
+        Log("[CoopProbe] no core at {}", s_Path);
+        return;
+    }
+
+    // Load a copy, so the build can replace the original while it runs.
+    char s_Temp[MAX_PATH];
+    GetTempPathA(MAX_PATH, s_Temp);
+    m_CoreCopy = std::string(s_Temp) + "h3coop-core-" + std::to_string(GetCurrentProcessId()) + "-" +
+        std::to_string(m_CoreLoads++) + ".dll";
+
+    if (!CopyFileA(s_Path.c_str(), m_CoreCopy.c_str(), FALSE)) {
+        Log("[CoopProbe] could not copy the core to {}", m_CoreCopy);
+        return;
+    }
+
+    m_Core = LoadLibraryA(m_CoreCopy.c_str());
+    if (!m_Core) {
+        Log("[CoopProbe] could not load the core ({})", GetLastError());
+        DeleteFileA(m_CoreCopy.c_str());
+        return;
+    }
+
+    const auto s_Load = reinterpret_cast<CoopCoreLoad_t>(GetProcAddress(m_Core, "CoopCore_Load"));
+    m_CoreUnload = reinterpret_cast<CoopCoreUnload_t>(GetProcAddress(m_Core, "CoopCore_Unload"));
+    m_CoreFrame = reinterpret_cast<CoopCoreFrame_t>(GetProcAddress(m_Core, "CoopCore_Frame"));
+    m_CoreDrawMenu = reinterpret_cast<CoopCoreDrawMenu_t>(GetProcAddress(m_Core, "CoopCore_DrawMenu"));
+    m_CoreDrawUI = reinterpret_cast<CoopCoreDrawUI_t>(GetProcAddress(m_Core, "CoopCore_DrawUI"));
+
+    if (!s_Load || !m_CoreUnload || !m_CoreFrame || !m_CoreDrawMenu || !m_CoreDrawUI) {
+        Log("[CoopProbe] the core misses an entry point");
+        FreeLibrary(m_Core);
+        m_Core = nullptr;
+        return;
+    }
+
+    s_Load(&g_Host);
+}
+
+void CoopProbe::UnloadCore() {
+    if (!m_Core) {
+        return;
+    }
+
+    std::lock_guard s_Lock(m_CoreMutex);
+    m_CoreUnload();
+    FreeLibrary(m_Core);
+    m_Core = nullptr;
+    DeleteFileA(m_CoreCopy.c_str());
+}
+
 void CoopProbe::OnFrameUpdate(const SGameUpdateEvent& p_UpdateEvent) {
-    bool s_Refresh = false;
+    const float s_Seconds = p_UpdateEvent.m_RealTimeDelta.ToSeconds();
 
-    if (m_ShowJoinWindow) {
-        m_SinceLobbyRefresh += p_UpdateEvent.m_RealTimeDelta.ToSeconds();
-        s_Refresh = m_SinceLobbyRefresh >= 3.f;
-        if (s_Refresh) {
-            m_SinceLobbyRefresh = 0.f;
+    // Reload the core when a new build replaces it.
+    m_SinceCoreCheck += s_Seconds;
+    if (m_SinceCoreCheck >= 1.f) {
+        m_SinceCoreCheck = 0.f;
+        FILETIME s_Time;
+
+        if (WriteTime(CorePath(), s_Time) && CompareFileTime(&s_Time, &m_CoreTime) != 0) {
+            Log("[CoopProbe] core changed, reloading");
+            UnloadCore();
+            std::lock_guard s_Lock(m_CoreMutex);
+            LoadCore();
         }
     }
 
-    LobbyJoin::Update(s_Refresh);
-
-    // The players overview, logged when it changes, checked every 2 s.
-    m_SincePlayersLog += p_UpdateEvent.m_RealTimeDelta.ToSeconds();
-    if (m_SincePlayersLog >= 2.f) {
-        m_SincePlayersLog = 0.f;
-        auto s_Players = Players::Describe();
-
-        if (s_Players != m_LastPlayers) {
-            for (const auto& s_Line : s_Players) {
-                Log("[CoopProbe] {}", s_Line);
-            }
-            m_LastPlayers = std::move(s_Players);
-        }
-    }
-
-    std::optional<LobbyJoin::Lobby> s_Join;
-
-    {
-        std::lock_guard s_Lock(m_JoinMutex);
-        s_Join.swap(m_PendingJoin);
-    }
-
-    if (s_Join) {
-        LobbyJoin::Join(*s_Join);
+    if (m_Core) {
+        m_CoreFrame(s_Seconds);
     }
 }
 
 void CoopProbe::OnDrawMenu() {
-    if (ImGui::Button("Co-op: join a lobby")) {
-        m_ShowJoinWindow = !m_ShowJoinWindow;
-    }
+    std::lock_guard s_Lock(m_CoreMutex);
 
-    if (ImGui::Button("Co-op: players")) {
-        m_ShowPlayersWindow = !m_ShowPlayersWindow;
+    if (m_Core) {
+        m_CoreDrawMenu();
     }
 }
 
 void CoopProbe::OnDrawUI(bool p_HasFocus) {
-    if (m_ShowPlayersWindow) {
-        if (ImGui::Begin("Co-op: players", &m_ShowPlayersWindow)) {
-            for (const auto& s_Line : Players::Describe()) {
-                ImGui::TextUnformatted(s_Line.c_str());
-            }
-        }
+    std::lock_guard s_Lock(m_CoreMutex);
 
-        ImGui::End();
+    if (m_Core) {
+        m_CoreDrawUI(p_HasFocus);
     }
-
-    if (!m_ShowJoinWindow) {
-        return;
-    }
-
-    if (ImGui::Begin("Co-op: join a lobby", &m_ShowJoinWindow)) {
-        if (!LobbyJoin::HasCallback()) {
-            ImGui::TextUnformatted("The game's lobby join callback was not caught; joining is unavailable.");
-        }
-        else {
-            const auto s_Lobbies = LobbyJoin::Lobbies();
-
-            if (s_Lobbies.empty()) {
-                ImGui::TextUnformatted("No lobbies found yet. The host searches for players first; the list refreshes every few seconds.");
-            }
-
-            for (const auto& s_Lobby : s_Lobbies) {
-                ImGui::PushID(static_cast<int>(s_Lobby.m_LobbyId));
-                ImGui::Text("%s (lobby %llu)", s_Lobby.m_OwnerName.c_str(), static_cast<unsigned long long>(s_Lobby.m_LobbyId));
-                ImGui::SameLine();
-
-                if (ImGui::Button("Join")) {
-                    std::lock_guard s_Lock(m_JoinMutex);
-                    m_PendingJoin = s_Lobby;
-                }
-
-                ImGui::PopID();
-            }
-        }
-    }
-
-    ImGui::End();
 }
 
 CoopProbe::~CoopProbe() {
     const ZMemberDelegate<CoopProbe, void(const SGameUpdateEvent&)> s_Delegate(this, &CoopProbe::OnFrameUpdate);
     Globals::GameLoopManager->UnregisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdateAlways);
-
-    if (m_ExceptionHandler) {
-        RemoveVectoredExceptionHandler(m_ExceptionHandler);
-    }
+    UnloadCore();
 }
 
 void CoopProbe::KeepPlanning(const ZDynamicObject& p_Page, const char* p_Source) {
