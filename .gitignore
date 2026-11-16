@@ -1,3 +1,4 @@
 .sdk/
 .vcpkg-cache/
 out/
+.re/

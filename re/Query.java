@@ -1,0 +1,131 @@
+// Answers questions about the analysed HITMAN3.exe; run through query.sh.
+//
+//   decompile <addr>...    C of the functions containing each address
+//   xrefs <addr>           references to an address, with their functions
+//   symbols <regex>        symbols (functions, vtables, RTTI) matching a name
+//   field <hex offset>     instructions using [reg+offset], marked when writing
+//
+// Addresses are virtual addresses (0x140...) or exe+RVA (exe+0x2ed580).
+import ghidra.app.decompiler.DecompInterface;
+import ghidra.app.decompiler.DecompileResults;
+import ghidra.app.script.GhidraScript;
+import ghidra.program.model.address.Address;
+import ghidra.program.model.lang.OperandType;
+import ghidra.program.model.listing.Function;
+import ghidra.program.model.listing.Instruction;
+import ghidra.program.model.listing.InstructionIterator;
+import ghidra.program.model.scalar.Scalar;
+import ghidra.program.model.symbol.Reference;
+import ghidra.program.model.symbol.Symbol;
+import ghidra.program.model.symbol.SymbolIterator;
+
+import java.io.PrintWriter;
+import java.util.Arrays;
+import java.util.regex.Pattern;
+
+public class Query extends GhidraScript {
+    private PrintWriter out;
+
+    @Override
+    protected void run() throws Exception {
+        // The first argument is the file the answer goes to.
+        String[] all = getScriptArgs();
+        String[] args = Arrays.copyOfRange(all, 1, all.length);
+
+        try (PrintWriter writer = new PrintWriter(all[0])) {
+            out = writer;
+            answer(args);
+        }
+    }
+
+    private void answer(String[] args) throws Exception {
+        if (args.length < 1) {
+            out.println("usage: decompile|xrefs|symbols|field ...");
+            return;
+        }
+
+        switch (args[0]) {
+            case "decompile" -> {
+                DecompInterface decompiler = new DecompInterface();
+                decompiler.openProgram(currentProgram);
+
+                for (int i = 1; i < args.length; i++) {
+                    Function function = getFunctionContaining(address(args[i]));
+
+                    if (function == null) {
+                        out.println("// no function at " + args[i]);
+                        continue;
+                    }
+
+                    DecompileResults results = decompiler.decompileFunction(function, 120, monitor);
+                    out.println("// " + function.getName() + " @ " + function.getEntryPoint());
+                    out.println(results.decompileCompleted() ? results.getDecompiledFunction().getC() : "// " + results.getErrorMessage());
+                }
+            }
+            case "xrefs" -> {
+                for (Reference reference : getReferencesTo(address(args[1]))) {
+                    Address from = reference.getFromAddress();
+                    Function function = getFunctionContaining(from);
+                    out.println(from + " " + reference.getReferenceType() + " in " +
+                        (function == null ? "?" : function.getName() + " @ " + function.getEntryPoint()));
+                }
+            }
+            case "symbols" -> {
+                Pattern pattern = Pattern.compile(args[1]);
+                SymbolIterator symbols = currentProgram.getSymbolTable().getAllSymbols(false);
+                int count = 0;
+
+                while (symbols.hasNext() && count < 500) {
+                    Symbol symbol = symbols.next();
+                    String name = symbol.getName(true);
+
+                    if (pattern.matcher(name).find()) {
+                        out.println(symbol.getAddress() + " " + name);
+                        count++;
+                    }
+                }
+            }
+            case "field" -> {
+                long offset = Long.decode(args[1]);
+                InstructionIterator instructions = currentProgram.getListing().getInstructions(true);
+                int count = 0;
+
+                while (instructions.hasNext() && count < 2000) {
+                    monitor.checkCancelled();
+                    Instruction instruction = instructions.next();
+
+                    for (int op = 0; op < instruction.getNumOperands(); op++) {
+                        if ((instruction.getOperandType(op) & OperandType.DYNAMIC) == 0) {
+                            continue;
+                        }
+
+                        boolean found = false;
+                        for (Object part : instruction.getOpObjects(op)) {
+                            if (part instanceof Scalar scalar && scalar.getSignedValue() == offset) {
+                                found = true;
+                            }
+                        }
+
+                        if (!found) {
+                            continue;
+                        }
+
+                        Function function = getFunctionContaining(instruction.getAddress());
+                        out.println(instruction.getAddress() + (op == 0 ? " write " : " read  ") + instruction + "    in " +
+                            (function == null ? "?" : function.getName()));
+                        count++;
+                    }
+                }
+            }
+            default -> out.println("unknown query " + args[0]);
+        }
+    }
+
+    private Address address(String text) {
+        if (text.startsWith("exe+")) {
+            return currentProgram.getImageBase().add(Long.decode(text.substring(4)));
+        }
+
+        return toAddr(Long.decode(text));
+    }
+}
