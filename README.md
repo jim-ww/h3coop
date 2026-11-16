@@ -93,3 +93,4 @@ Open:
   `watch` on the second game: it has crashed it.
 - `re/query.sh` answers questions from the Ghidra project; new findings go
   into `re/findings.tsv` and `re/annotate.sh`.
+- `docs/debugging.md`: how to track down and fix a sync bug.

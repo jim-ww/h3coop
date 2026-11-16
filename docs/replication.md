@@ -60,3 +60,70 @@ it for the first seconds after spawn through the game's own
 `ChangeMovement` (`0x1402f6e60`, `(ZHitman5*, index, ?, bool)`; movement
 modes at `ZHitman5+0xAA8`, current one at `+0xAA0`); after that it walks
 and stays in sync. Why it never leaves cover on its own is still open.
+
+## Actions
+
+World actions (doors, closets, item pickups) are `ZHM5Action`s with
+`ZSubaction`s, registered in one global `ZHM5ActionManager`
+(`0x142fec660`, `TArray<ZHM5Action*>` at `+0x8`).
+
+Prompts: each frame the action manager raycasts from nearby actions to the
+viewer and stores "occluded" at `action+0x192`; the local player's prompt list
+(`0x1430ce380`, built by `0x140347bc0`) skips occluded actions. The pass is
+two updates every Hitman registers (`0x1402e5640` schedules, `0x1402e5670`
+collects; called with the `ZHitman5`). It is written for one hero: with two
+Hitmen the second collect drops raycasts in flight and leaks handles, so all
+nearby actions stay occluded. CoopCore runs it for the local Hitman only.
+
+Performing an action is networked:
+
+1. The local player asks (`0x14035f020`, `(?, ZEntityRef* hitman, ?,
+   {?, action}*)`). A client sends message `0x2A` (player id, action) to the
+   host; the host performs it and sends `0x2B`.
+2. The host receives `0x2A` (`0x14035e760`), finds the player's Hitman by
+   id and performs it; clients receive `0x2B` (`0x14035ec60`) and do the
+   same.
+3. Performing is `0x1401c4400 (action, ZEntityRef* hitman, ?)`; it activates
+   the `ZSubaction` (vf7, `0x1401c5470`), which on a client returns early: only
+   the host runs the action's logic.
+4. The action's entity graph then fires pins, often seconds later after an
+   animation. On a client these pins arrive with the host's replicated entity
+   state, before the `0x2B` message.
+
+The pins pick "the local player" with an inlined loop: each player's
+`ZNetPlayer` GUID (`+0x58`) against `RakPeer`'s own GUID (vtable slot 50,
+`0x1411416c0`). Grep a decompile for `+ 400))` on `DAT_143194fd0 + 8` to spot
+it. Known ones: `ZClosetEntity` hide pin (`0x1404f9090`) and get-out pin
+(`0x1404f91e0`).
+
+How CoopCore makes them act for the right player (`Actions.cpp`):
+
+- `RunAs(slot, call)`: while the call runs, the GUID getter returns that
+  player's GUID, so every inlined lookup inside resolves to that player.
+- Who to run a pin as: on the host, the player who last performed an action
+  (it performs them all); on a client, the local player if it asked for an
+  action in the last seconds, otherwise the other player.
+- Requests that make no sense for the asking player (the get-out prompt of a
+  closet someone else hides in) are refused in the request function, before
+  anything is sent; refusing later still broadcasts `0x2B`.
+
+## Items
+
+`ZItemReplicator` (host authority) carries an item's inventory flag, slot,
+holder, physics flag and transform; clients apply it in vf17
+(`0x14032ce30`). A replica's network id (`+0x28`, set in
+`ZEntityBaseReplica` vf19, `0x141000e40`) is a CRC32 of the entity's path
+(`0x140f1e1b0`: root id, up to ten child ids, count at `+0x58`); entities
+without a path get -1 and are not replicated.
+
+Level items have the same path everywhere and sync. Items created at runtime
+(loadouts, `ZCharacterSubcontrollerInventory::CreateItem`, `0x14074daf0`) get
+a root id of a fixed base, a per-character nibble and a per-character counter
+(`0514f1c703b4…5`, `…b5…5`). Each machine creates a different set of items
+for the same Hitman, so the counters and ids differ and those items never
+sync: a dropped loadout item exists only on the machine that dropped it.
+
+A character's inventory is a replica too (`ZCharacterSubcontrollerInventory`
+vf28 writes, vf29 `0x140748830` reads; the controlling machine is the
+authority). The host applies a client's drop through it, but the item it drops
+is its own copy.

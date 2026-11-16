@@ -1,0 +1,46 @@
+# Fixing a sync bug
+
+How the action and closet fixes were found; the same steps fit most "works
+for one player, not the other" bugs.
+
+## Tools
+
+- `zhm/cmd.sh 1|2 "..."` (`Commands.h`), on the running games:
+  - `players`, `movement <slot>`: who is where, in which movement mode
+  - `actions <slot> [radius]`: world actions near a player and their flags
+  - `hook <addr>` / `hooks` / `unhook all`: calls, objects (`this`) and call
+    stacks of any function; hook the same function in both games and compare
+  - `watch <addr> [bytes]` / `unwatch`: who writes a field. Game 1 only; it
+    has crashed game 2
+  - `read`, `write`, `class`, `call`, `scan`, `path`
+- `re/query.sh decompile|xrefs|symbols|functions|field`: the Ghidra project.
+  `field 0x192` lists every instruction using that offset, handy to find who
+  writes a flag. Each query takes about 20 s.
+- `zhm/build.sh` reloads CoopCore in both games; no restart needed.
+
+## Steps
+
+1. Reproduce with the user and pin the symptom to state: read the same
+   object in both games (`movement`, `actions`, `read`). "Host's Hitman is in
+   `HideInCloset`, client's copy is not" says far more than "wrong player
+   hides".
+2. Find what changes that state: `watch` it on the host, or `field <offset>`
+   for writes, then decompile the writer. Movement modes activate through a
+   request byte (`+0xC`); closet state is `+0x4C` of `ZHM5MovementHideInCloset`.
+3. Walk up the call stack with `hook` until you reach either the network
+   (`0x1007fbe`, RakNet message handling) or the local player's input. Entity
+   pins show up as repeated `0xf3ebbf` frames: the pin handler itself is the
+   interesting function.
+4. Check the function for single-player assumptions: a "local player" lookup
+   (registry loop + RakPeer GUID), one global object shared by all Hitmen, or
+   code run once per Hitman that should run once.
+5. Fix at the narrowest point: gate per-Hitman updates to the local Hitman,
+   run pins as the acting player (`RunAs`), refuse bad requests before they
+   are sent. Keep the game's own networking doing the work.
+6. Test both directions (host acts, client acts) and both screens, and the
+   "other player presses the prompt" case. Leftover state from a failed test
+   breaks the next one: reset with `movement <slot> 36` in both games.
+
+Order of messages matters: on a client, replicated entity state can arrive
+before the message saying who acted, so timing heuristics have to look at
+what the local player did, not at the last message.
