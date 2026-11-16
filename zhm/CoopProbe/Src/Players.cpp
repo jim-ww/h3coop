@@ -1,5 +1,6 @@
 #include "Players.h"
 
+#include <Glacier/ZHitman5.h>
 #include <Glacier/ZPlayerRegistry.h>
 #include <Glacier/ZSpatialEntity.h>
 #include <Globals.h>
@@ -18,7 +19,17 @@ namespace {
         void* m_Hitman;
         bool m_HasPosition;
         float m_Position[3];
+        bool m_HasFlags;
+        uint64_t m_Flags;
     };
+
+    // HITMAN3.exe 3.290.1: ZHitman5's interface at +0x320 (vtable RVA
+    // 0x1DD7BD8) answers slot 0x208 with an entity only while bit 0x10000000
+    // of the Hitman's flags at +0xE28 is set. Movement code uses that entity
+    // unchecked, so a Hitman without the bit crashes it.
+    constexpr uintptr_t c_HitmanInterfaceVtableRva = 0x1DD7BD8;
+    constexpr size_t c_HitmanInterfaceOffset = 0x320;
+    constexpr size_t c_HitmanFlagsOffset = 0xE28;
 
     constexpr int c_MaxSlots = 4;
 
@@ -51,6 +62,17 @@ namespace {
                         s_Slot.m_Position[1] = s_Matrix.Trans.y;
                         s_Slot.m_Position[2] = s_Matrix.Trans.z;
                         s_Slot.m_HasPosition = true;
+                    }
+
+                    s_Slot.m_HasFlags = false;
+                    if (auto* s_Hitman = reinterpret_cast<uint8_t*>(s_Controller.m_HitmanEntity.QueryInterface<ZHitman5>())) {
+                        const auto s_Vtable = *reinterpret_cast<uintptr_t*>(s_Hitman + c_HitmanInterfaceOffset);
+                        const auto s_Base = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+
+                        if (s_Vtable == s_Base + c_HitmanInterfaceVtableRva) {
+                            s_Slot.m_Flags = *reinterpret_cast<uint64_t*>(s_Hitman + c_HitmanFlagsOffset);
+                            s_Slot.m_HasFlags = true;
+                        }
                     }
                 }
             }
@@ -91,6 +113,15 @@ std::vector<std::string> Players::Describe() {
         if (s_Slot.m_HasPosition) {
             snprintf(s_Line, sizeof(s_Line), " at %.1f %.1f %.1f", s_Slot.m_Position[0], s_Slot.m_Position[1], s_Slot.m_Position[2]);
             s_Text += s_Line;
+        }
+
+        if (s_Slot.m_HasFlags) {
+            snprintf(s_Line, sizeof(s_Line), " flags %016llx%s", static_cast<unsigned long long>(s_Slot.m_Flags),
+                     s_Slot.m_Flags & 0x10000000 ? "" : " (no 0x10000000)");
+            s_Text += s_Line;
+        }
+        else if (s_Slot.m_Hitman) {
+            s_Text += " flags ?";
         }
 
         s_Lines.push_back(std::move(s_Text));
