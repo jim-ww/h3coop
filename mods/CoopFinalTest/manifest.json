@@ -6,7 +6,7 @@
 		"h3coop"
 	],
 	"frameworkVersion": "2.33.27",
-	"description": "Adds a second Hitman to The Final Test for co-op. Loaded only by the co-op contract's multiplayer mode.",
+	"description": "Adds a second Hitman to The Final Test for co-op, and the co-op contract itself, which a joining game looks up locally. The brick only loads in the contract's multiplayer mode.",
 	"contentFolders": [
 		"content"
 	],
