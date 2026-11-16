@@ -14,6 +14,9 @@ target_include_directories(CoopProbe PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/Src
 )
 
+find_package(minhook CONFIG REQUIRED)
+
 target_link_libraries(CoopProbe PRIVATE
         ZHMModSDK
+        minhook::minhook
 )

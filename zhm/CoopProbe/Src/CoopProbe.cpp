@@ -1,6 +1,7 @@
 #include "CoopProbe.h"
 
 #include "Logging.h"
+#include "MissingResources.h"
 
 #include <Glacier/SGameUpdateEvent.h>
 #include <Glacier/ZGameLoopManager.h>
@@ -185,6 +186,7 @@ void CoopProbe::Init() {
     Hooks::ZDynamicPageController_Expand->AddDetour(this, &CoopProbe::OnExpand);
     m_ExceptionHandler = AddVectoredExceptionHandler(1, OnException);
     LobbyJoin::Install();
+    MissingResources::Install();
 }
 
 void CoopProbe::OnEngineInitialized() {
