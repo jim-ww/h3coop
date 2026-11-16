@@ -188,9 +188,20 @@ function loadoutData(req) {
 module.exports = function h3coop(controller) {
     configs.MultiplayerPresets.push(...sniperPresets)
 
+    // The same contract without the mod's brick, to tell whether a joining
+    // game rejects the match because of the brick.
+    const withoutBrick = JSON.parse(JSON.stringify(COOP_FINAL_TEST))
+    withoutBrick.Metadata.Id = "7c0a1d4e-3b2f-4e6a-9c8d-1f2e3a4b5c6e"
+    withoutBrick.Metadata.Title = "Co-op: The Final Test (no brick)"
+    withoutBrick.Data.EngineModesBricks = [
+        { Mode: "singleplayer", Bricks: [] },
+        { Mode: "multiplayer", Bricks: [] },
+    ]
+
     controller.addMission(COOP_FINAL_TEST)
+    controller.addMission(withoutBrick)
     hitsCategoryService.hitsCategories.for("Sniper").tap(TAG, (contracts) => {
-        contracts.push(COOP_FINAL_TEST.Metadata.Id)
+        contracts.push(COOP_FINAL_TEST.Metadata.Id, withoutBrick.Metadata.Id)
     })
 
     menuSystemDatabase.hooks.getDatabaseDiff.tap(TAG, (list, gameVersion) => {
