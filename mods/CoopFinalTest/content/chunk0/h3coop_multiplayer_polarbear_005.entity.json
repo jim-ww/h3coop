@@ -1,0 +1,110 @@
+{
+	"tempHash": "005AEE27D9E61146",
+	"tbluHash": "002F4E009BFED7CE",
+	"rootEntity": "fffffffffffffffe",
+	"entities": {
+		"fffffffffffffffe": {
+			"parent": null,
+			"name": "Scene",
+			"factory": "[modules:/zspatialentity.class].pc_entitytype",
+			"blueprint": "[modules:/zspatialentity.class].pc_entityblueprint"
+		},
+		"c0b5a1e00f1a2b01": {
+			"parent": "fffffffffffffffe",
+			"name": "SecondHitman",
+			"factory": "[assembly:/_pro/characters/templates/hero/agent47/agent47.template?/agent47_default.entitytemplate].pc_entitytype",
+			"blueprint": "[assembly:/_pro/characters/templates/hero/agent47/agent47.template?/agent47_default.entitytemplate].pc_entityblueprint",
+			"properties": {
+				"m_mTransform": {
+					"type": "SMatrix43",
+					"value": {
+						"rotation": {
+							"x": 0,
+							"y": 0,
+							"z": -164.81021761166355
+						},
+						"position": {
+							"x": -2.6,
+							"y": -55.65813064575195,
+							"z": -1.4452699422836304
+						}
+					}
+				},
+				"m_eidParent": {
+					"type": "SEntityTemplateReference",
+					"value": "fffffffffffffffe"
+				},
+				"m_eCharacterType": {
+					"type": "ECharacterBodyType",
+					"value": "eCT_Male47"
+				},
+				"m_InitialOutfitId": {
+					"type": "ZGuid",
+					"value": "054f443b-824f-4913-8b29-64dfcd82b089"
+				},
+				"m_CharacterId": {
+					"type": "ZGuid",
+					"value": "a6e8cd0e-e991-4765-9fa7-26bca77d5146"
+				}
+			},
+			"subsets": {
+				"AudioEmitters": [
+					"fffffffffffffffe"
+				],
+				"Replicable": [
+					"fffffffffffffffe"
+				]
+			}
+		},
+		"c0b5a1e00f1a2b02": {
+			"parent": "fffffffffffffffe",
+			"name": "HeroSpawn_SecondHitman",
+			"factory": "[assembly:/_pro/design/levelflow.template?/herospawn.entitytemplate].pc_entitytype",
+			"blueprint": "[assembly:/_pro/design/levelflow.template?/herospawn.entitytemplate].pc_entityblueprint",
+			"properties": {
+				"m_mTransform": {
+					"type": "SMatrix43",
+					"value": {
+						"rotation": {
+							"x": 0,
+							"y": 0,
+							"z": -164.81021761166355
+						},
+						"position": {
+							"x": -2.6,
+							"y": -55.65813064575195,
+							"z": -1.4452699422836304
+						}
+					}
+				},
+				"m_sId": {
+					"type": "ZGuid",
+					"value": "6f0c7e8a-3d7b-4f3e-9f7a-2c1b5d4e6a01"
+				},
+				"m_bDefaultHeroSpawn": {
+					"type": "bool",
+					"value": true
+				},
+				"m_rHitmanCharacter": {
+					"type": "SEntityTemplateReference",
+					"value": "c0b5a1e00f1a2b01"
+				},
+				"m_eidParent": {
+					"type": "SEntityTemplateReference",
+					"value": "fffffffffffffffe",
+					"postInit": true
+				}
+			}
+		}
+	},
+	"propertyOverrides": [],
+	"overrideDeletes": [],
+	"pinConnectionOverrides": [],
+	"pinConnectionOverrideDeletes": [],
+	"externalScenes": [],
+	"subType": "brick",
+	"quickEntityVersion": 3.1,
+	"extraFactoryDependencies": [],
+	"extraBlueprintDependencies": [],
+	"comments": []
+}

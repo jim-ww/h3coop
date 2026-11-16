@@ -1,0 +1,20 @@
+{
+	"version": "0.1.0",
+	"id": "h3coop.CoopFinalTest",
+	"name": "Co-op: The Final Test",
+	"authors": [
+		"h3coop"
+	],
+	"frameworkVersion": "2.33.27",
+	"description": "Adds a second Hitman to The Final Test for co-op. Loaded only by the co-op contract's multiplayer mode.",
+	"contentFolders": [
+		"content"
+	],
+	"packagedefinition": [
+		{
+			"type": "entity",
+			"partition": "super",
+			"path": "[assembly:/_pro/scenes/missions/thefacility/h3coop_multiplayer_polarbear_005.brick].entitytype"
+		}
+	]
+}
