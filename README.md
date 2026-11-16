@@ -18,15 +18,23 @@ ship two-player bricks. h3coop gets two players into one session on other maps.
     only in the contract's multiplayer mode
   - the co-op contract itself: a joining game looks it up in its own files
   - `mods/pack.sh` zips mods into `out/` for `h3mod install`
-- `zhm/CoopProbe`: ZHMModSDK plugin
+- `zhm/CoopProbe`: ZHMModSDK plugin, stays loaded
+  - replaces broken co-op planning data the game builds from freed objects
+  - catches the game's lobby join callback at startup
+  - loads `mods/coop/CoopCore.dll` and reloads it whenever it changes
+- `zhm/CoopCore`: everything else, reloaded while the game runs
   - SDK menu "Co-op: join a lobby": joins another player's lobby through the
     game's invite callback (the host uses "Invite player")
-  - SDK menu "Co-op: players": player slots, their Hitman and position
-  - replaces broken co-op planning data the game builds from freed objects
-  - guards the character overlap check that faults with two Hitmen
-  - logs crashes (each site once), missing match resources, menu routes
-  - `zhm/build.sh` cross-builds against ZHMModSDK 4.2.1 (must match the
-    installed SDK); a rebuild takes about 30 s
+  - SDK menu "Co-op: players": player slots, their Hitman, position, flags
+  - guards the character overlap and agility checks that fault with two
+    Hitmen
+  - logs crashes (each site once), missing match resources
+  - command channel: `zhm/cmd.sh 1|2 "read hitman1+0xe28 8"` reads and
+    writes the running game's memory (see `Commands.h`)
+- `zhm/build.sh` cross-builds against ZHMModSDK 4.2.1 (must match the
+  installed SDK) in about 30 s and installs changed DLLs into `Retail/mods`
+- `re/`: `analyze.sh` runs a one-time Ghidra analysis of the game into
+  `.re/`; `query.sh decompile|xrefs|symbols|field ...` asks it questions
 - `p2/`: a second emulated player (Player2) on the same PC: own emulator
   settings (port 47585), own UMU prefix, own log folder, same game files.
   Run `p2/launch-p2.sh` after Peacock and the first instance.
@@ -36,7 +44,8 @@ LAN/WireGuard (`steam_settings/custom_broadcasts.txt`), Peacock is the server.
 
 ## Playing a test
 
-1. Both players: `CoopFinalTest` deployed, `CoopProbe.dll` in `Retail/mods`,
+1. Both players: `CoopFinalTest` deployed, `CoopProbe.dll` in `Retail/mods`
+   and `CoopCore.dll` in `Retail/mods/coop`,
    FirstPerson off (its camera follows the wrong Hitman in co-op).
 2. Host: sniper page → first "The Final Test" after the sniper maps →
    multiplayer → "Invite player".
