@@ -1,0 +1,333 @@
+#include "Commands.h"
+
+#include "Players.h"
+
+#include <Windows.h>
+
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+    constexpr const char* c_InFile = "coop.cmd";
+    constexpr const char* c_OutFile = "coop.out";
+
+    // Reads a pointer-sized value, or fails.
+    bool ReadPointer(uintptr_t p_Address, uintptr_t& p_Value) {
+        __try {
+            p_Value = *reinterpret_cast<const uintptr_t*>(p_Address);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            return false;
+        }
+    }
+
+    bool ReadBytes(uintptr_t p_Address, uint8_t* p_Out, size_t p_Size) {
+        __try {
+            memcpy(p_Out, reinterpret_cast<const void*>(p_Address), p_Size);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            return false;
+        }
+    }
+
+    bool WriteBytes(uintptr_t p_Address, const uint8_t* p_Data, size_t p_Size) {
+        DWORD s_Protect;
+        if (!VirtualProtect(reinterpret_cast<void*>(p_Address), p_Size, PAGE_EXECUTE_READWRITE, &s_Protect)) {
+            return false;
+        }
+
+        bool s_Ok = true;
+        __try {
+            memcpy(reinterpret_cast<void*>(p_Address), p_Data, p_Size);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            s_Ok = false;
+        }
+
+        VirtualProtect(reinterpret_cast<void*>(p_Address), p_Size, s_Protect, &s_Protect);
+        return s_Ok;
+    }
+
+    // Parses an address expression; see Commands.h.
+    class Parser {
+    public:
+        explicit Parser(const std::string& p_Text) :
+            m_Text(p_Text) {}
+
+        bool Parse(uintptr_t& p_Value, std::string& p_Error) {
+            if (!Sum(p_Value, p_Error)) {
+                return false;
+            }
+
+            if (m_Pos != m_Text.size()) {
+                p_Error = "unexpected '" + m_Text.substr(m_Pos) + "'";
+                return false;
+            }
+
+            return true;
+        }
+
+    private:
+        bool Sum(uintptr_t& p_Value, std::string& p_Error) {
+            if (!Term(p_Value, p_Error)) {
+                return false;
+            }
+
+            while (m_Pos < m_Text.size() && (m_Text[m_Pos] == '+' || m_Text[m_Pos] == '-')) {
+                const char s_Op = m_Text[m_Pos++];
+                uintptr_t s_Right;
+
+                if (!Term(s_Right, p_Error)) {
+                    return false;
+                }
+
+                p_Value = s_Op == '+' ? p_Value + s_Right : p_Value - s_Right;
+            }
+
+            return true;
+        }
+
+        bool Term(uintptr_t& p_Value, std::string& p_Error) {
+            if (m_Pos < m_Text.size() && m_Text[m_Pos] == '[') {
+                ++m_Pos;
+                uintptr_t s_Address;
+
+                if (!Sum(s_Address, p_Error)) {
+                    return false;
+                }
+
+                if (m_Pos >= m_Text.size() || m_Text[m_Pos] != ']') {
+                    p_Error = "missing ']'";
+                    return false;
+                }
+
+                ++m_Pos;
+
+                if (!ReadPointer(s_Address, p_Value)) {
+                    p_Error = "cannot read pointer at " + Hex(s_Address);
+                    return false;
+                }
+
+                return true;
+            }
+
+            const size_t s_Start = m_Pos;
+            while (m_Pos < m_Text.size() && isalnum(static_cast<unsigned char>(m_Text[m_Pos]))) {
+                ++m_Pos;
+            }
+
+            const std::string s_Word = m_Text.substr(s_Start, m_Pos - s_Start);
+
+            if (s_Word == "exe") {
+                p_Value = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+                return true;
+            }
+
+            for (const char* s_Prefix : { "hitman", "entity" }) {
+                const size_t s_Length = strlen(s_Prefix);
+
+                if (s_Word.size() == s_Length + 1 && s_Word.compare(0, s_Length, s_Prefix) == 0 && isdigit(s_Word.back())) {
+                    const int s_Slot = s_Word.back() - '0';
+                    void* s_Pointer = s_Prefix[0] == 'h' ? Players::Hitman(s_Slot) : Players::Entity(s_Slot);
+
+                    if (!s_Pointer) {
+                        p_Error = s_Word + " has no object";
+                        return false;
+                    }
+
+                    p_Value = reinterpret_cast<uintptr_t>(s_Pointer);
+                    return true;
+                }
+            }
+
+            char* s_End = nullptr;
+            p_Value = strtoull(s_Word.c_str(), &s_End, 0);
+
+            if (s_Word.empty() || *s_End) {
+                p_Error = "unknown term '" + s_Word + "'";
+                return false;
+            }
+
+            return true;
+        }
+
+        static std::string Hex(uintptr_t p_Value) {
+            char s_Text[32];
+            snprintf(s_Text, sizeof(s_Text), "%#llx", static_cast<unsigned long long>(p_Value));
+            return s_Text;
+        }
+
+        std::string m_Text;
+        size_t m_Pos = 0;
+    };
+
+    const char* ClassName(uintptr_t p_Object) {
+        __try {
+            const auto s_Vtable = *reinterpret_cast<const uintptr_t*>(p_Object);
+            const auto s_Col = *reinterpret_cast<const uintptr_t*>(s_Vtable - 8);
+            const auto s_Base = s_Col - *reinterpret_cast<const uint32_t*>(s_Col + 0x14);
+            const auto s_TypeDescriptor = s_Base + *reinterpret_cast<const uint32_t*>(s_Col + 0x0C);
+            return reinterpret_cast<const char*>(s_TypeDescriptor + 0x10);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            return nullptr;
+        }
+    }
+
+    std::string Where(uintptr_t p_Address) {
+        HMODULE s_Module = nullptr;
+        char s_Name[MAX_PATH] = "?";
+
+        if (!GetModuleHandleExA(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                reinterpret_cast<LPCSTR>(p_Address), &s_Module
+            )) {
+            return "not in a module";
+        }
+
+        GetModuleFileNameA(s_Module, s_Name, MAX_PATH);
+        const char* s_Base = strrchr(s_Name, '\\');
+        char s_Text[MAX_PATH + 32];
+        snprintf(s_Text, sizeof(s_Text), "%s+%#llx", s_Base ? s_Base + 1 : s_Name,
+                 static_cast<unsigned long long>(p_Address - reinterpret_cast<uintptr_t>(s_Module)));
+        return s_Text;
+    }
+
+    bool Address(const std::string& p_Text, uintptr_t& p_Value, std::ostream& p_Out) {
+        std::string s_Error;
+
+        if (!Parser(p_Text).Parse(p_Value, s_Error)) {
+            p_Out << "error: " << s_Error << "\n";
+            return false;
+        }
+
+        return true;
+    }
+
+    void Run(const std::string& p_Line, std::ostream& p_Out) {
+        std::istringstream s_Words(p_Line);
+        std::string s_Command;
+        s_Words >> s_Command;
+
+        if (s_Command.empty() || s_Command[0] == '#') {
+            return;
+        }
+
+        p_Out << "> " << p_Line << "\n";
+
+        if (s_Command == "players") {
+            for (const auto& s_Line : Players::Describe()) {
+                p_Out << s_Line << "\n";
+            }
+            return;
+        }
+
+        std::string s_Expression;
+        s_Words >> s_Expression;
+        uintptr_t s_Address;
+
+        if (s_Command != "read" && s_Command != "write" && s_Command != "class" && s_Command != "where") {
+            p_Out << "error: unknown command\n";
+            return;
+        }
+
+        if (!Address(s_Expression, s_Address, p_Out)) {
+            return;
+        }
+
+        char s_Text[128];
+
+        if (s_Command == "class") {
+            const char* s_Name = ClassName(s_Address);
+            p_Out << (s_Name ? s_Name : "no RTTI") << "\n";
+        }
+        else if (s_Command == "where") {
+            p_Out << Where(s_Address) << "\n";
+        }
+        else if (s_Command == "read") {
+            size_t s_Size = 64;
+            s_Words >> s_Size;
+            s_Size = s_Size > 4096 ? 4096 : s_Size;
+            std::vector<uint8_t> s_Bytes(s_Size);
+
+            if (!ReadBytes(s_Address, s_Bytes.data(), s_Size)) {
+                p_Out << "error: cannot read\n";
+                return;
+            }
+
+            for (size_t i = 0; i < s_Size; i += 16) {
+                snprintf(s_Text, sizeof(s_Text), "%016llx:", static_cast<unsigned long long>(s_Address + i));
+                p_Out << s_Text;
+
+                for (size_t j = i; j < i + 16 && j < s_Size; ++j) {
+                    snprintf(s_Text, sizeof(s_Text), " %02x", s_Bytes[j]);
+                    p_Out << s_Text;
+                }
+
+                p_Out << "\n";
+            }
+        }
+        else {
+            std::string s_Hex, s_Part;
+            while (s_Words >> s_Part) {
+                s_Hex += s_Part;
+            }
+
+            std::vector<uint8_t> s_Bytes;
+            for (size_t i = 0; i + 1 < s_Hex.size(); i += 2) {
+                s_Bytes.push_back(static_cast<uint8_t>(strtoul(s_Hex.substr(i, 2).c_str(), nullptr, 16)));
+            }
+
+            if (s_Bytes.empty() || s_Hex.size() % 2) {
+                p_Out << "error: give an even number of hex digits\n";
+                return;
+            }
+
+            p_Out << (WriteBytes(s_Address, s_Bytes.data(), s_Bytes.size()) ? "written\n" : "error: cannot write\n");
+        }
+    }
+}
+
+void Commands::Update(float p_Seconds) {
+    static float s_Since = 0.f;
+    s_Since += p_Seconds;
+
+    if (s_Since < 0.2f) {
+        return;
+    }
+
+    s_Since = 0.f;
+
+    if (GetFileAttributesA(c_InFile) == INVALID_FILE_ATTRIBUTES) {
+        return;
+    }
+
+    std::vector<std::string> s_Lines;
+    {
+        std::ifstream s_In(c_InFile);
+        std::string s_Line;
+
+        while (std::getline(s_In, s_Line)) {
+            if (!s_Line.empty() && s_Line.back() == '\r') {
+                s_Line.pop_back();
+            }
+            s_Lines.push_back(s_Line);
+        }
+    }
+
+    DeleteFileA(c_InFile);
+
+    std::ostringstream s_Out;
+    for (const auto& s_Line : s_Lines) {
+        Run(s_Line, s_Out);
+    }
+    s_Out << "-- done\n";
+
+    std::ofstream(c_OutFile, std::ios::app) << s_Out.str();
+}

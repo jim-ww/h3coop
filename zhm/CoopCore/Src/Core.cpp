@@ -1,5 +1,6 @@
 #include "CoreApi.h"
 
+#include "Commands.h"
 #include "CrashLog.h"
 #include "GuardedCalls.h"
 #include "LobbyJoin.h"
@@ -64,6 +65,7 @@ COOP_EXPORT void CoopCore_Frame(float p_Seconds) {
     }
 
     LobbyJoin::Update(s_Refresh);
+    Commands::Update(p_Seconds);
 
     // The players overview, logged when it changes, checked every 2 s.
     g_SincePlayersLog += p_Seconds;
