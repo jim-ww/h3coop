@@ -2,11 +2,14 @@
 
 #include "Logging.h"
 
+#include <Glacier/SGameUpdateEvent.h>
+#include <Glacier/ZGameLoopManager.h>
 #include <Glacier/ZServerProxyRoute.h>
 #include <Glacier/ZString.h>
 #include <Globals.h>
 
 #include <Windows.h>
+#include <imgui.h>
 
 #include <string>
 
@@ -181,9 +184,13 @@ void CoopProbe::Init() {
     Hooks::ZDynamicObject_Set_ZDynamicObject->AddDetour(this, &CoopProbe::OnSet);
     Hooks::ZDynamicPageController_Expand->AddDetour(this, &CoopProbe::OnExpand);
     m_ExceptionHandler = AddVectoredExceptionHandler(1, OnException);
+    LobbyJoin::Install();
 }
 
 void CoopProbe::OnEngineInitialized() {
+    const ZMemberDelegate<CoopProbe, void(const SGameUpdateEvent&)> s_Delegate(this, &CoopProbe::OnFrameUpdate);
+    Globals::GameLoopManager->RegisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdateAlways);
+
     if (!Globals::ZProfileServerPageProxyBase_m_aRouteMap) {
         Log("[CoopProbe] no menu route map, planning data will not be kept");
         return;
@@ -215,7 +222,63 @@ void CoopProbe::OnEngineInitialized() {
     }
 }
 
+void CoopProbe::OnFrameUpdate(const SGameUpdateEvent& p_UpdateEvent) {
+    std::optional<LobbyJoin::Player> s_Join;
+
+    {
+        std::lock_guard s_Lock(m_JoinMutex);
+        s_Join.swap(m_PendingJoin);
+    }
+
+    if (s_Join) {
+        LobbyJoin::Join(*s_Join);
+    }
+}
+
+void CoopProbe::OnDrawMenu() {
+    if (ImGui::Button("Co-op: join a lobby")) {
+        m_ShowJoinWindow = !m_ShowJoinWindow;
+    }
+}
+
+void CoopProbe::OnDrawUI(bool p_HasFocus) {
+    if (!m_ShowJoinWindow) {
+        return;
+    }
+
+    if (ImGui::Begin("Co-op: join a lobby", &m_ShowJoinWindow)) {
+        if (!LobbyJoin::HasCallback()) {
+            ImGui::TextUnformatted("The game's lobby join callback was not caught; joining is unavailable.");
+        }
+        else {
+            const auto s_Players = LobbyJoin::PlayersInLobbies();
+
+            if (s_Players.empty()) {
+                ImGui::TextUnformatted("Nobody is in a lobby. The host searches for players first.");
+            }
+
+            for (const auto& s_Player : s_Players) {
+                ImGui::PushID(static_cast<int>(s_Player.m_SteamId));
+                ImGui::Text("%s (lobby %llu)", s_Player.m_Name.c_str(), static_cast<unsigned long long>(s_Player.m_LobbyId));
+                ImGui::SameLine();
+
+                if (ImGui::Button("Join")) {
+                    std::lock_guard s_Lock(m_JoinMutex);
+                    m_PendingJoin = s_Player;
+                }
+
+                ImGui::PopID();
+            }
+        }
+    }
+
+    ImGui::End();
+}
+
 CoopProbe::~CoopProbe() {
+    const ZMemberDelegate<CoopProbe, void(const SGameUpdateEvent&)> s_Delegate(this, &CoopProbe::OnFrameUpdate);
+    Globals::GameLoopManager->UnregisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdateAlways);
+
     if (m_ExceptionHandler) {
         RemoveVectoredExceptionHandler(m_ExceptionHandler);
     }
