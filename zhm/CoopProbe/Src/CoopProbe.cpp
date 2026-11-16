@@ -2,7 +2,9 @@
 
 #include "Logging.h"
 
+#include <Glacier/ZServerProxyRoute.h>
 #include <Glacier/ZString.h>
+#include <Globals.h>
 
 #include <Windows.h>
 
@@ -179,6 +181,38 @@ void CoopProbe::Init() {
     Hooks::ZDynamicObject_Set_ZDynamicObject->AddDetour(this, &CoopProbe::OnSet);
     Hooks::ZDynamicPageController_Expand->AddDetour(this, &CoopProbe::OnExpand);
     m_ExceptionHandler = AddVectoredExceptionHandler(1, OnException);
+}
+
+void CoopProbe::OnEngineInitialized() {
+    if (!Globals::ZProfileServerPageProxyBase_m_aRouteMap) {
+        Log("[CoopProbe] no menu route map, planning data will not be kept");
+        return;
+    }
+
+    for (auto& s_Pair : *Globals::ZProfileServerPageProxyBase_m_aRouteMap) {
+        Log("[CoopProbe] menu route {} -> {}", s_Pair.first.c_str(), s_Pair.second->m_sUrl.c_str());
+
+        if (std::string_view(s_Pair.first.c_str(), s_Pair.first.size()) != "planning") {
+            continue;
+        }
+
+        // Keep a copy of every planning response as it arrives, while it is
+        // still intact.
+        const auto s_Original = s_Pair.second->m_fnExecute;
+        s_Pair.second->m_fnExecute = [this, s_Original](
+            const ZDynamicObject& p_Request,
+            std::function<void(const ZDynamicObject&)> p_OkCb,
+            std::function<void(int)> p_ErrorCb,
+            ZAsyncContext* p_AsyncContext,
+            const SHttpRequestBehavior& p_Behavior
+        ) {
+            const auto s_OkCb = [this, p_OkCb](const ZDynamicObject& p_Response) {
+                KeepPlanning(p_Response, "planning response");
+                p_OkCb(p_Response);
+            };
+            s_Original(p_Request, s_OkCb, p_ErrorCb, p_AsyncContext, p_Behavior);
+        };
+    }
 }
 
 CoopProbe::~CoopProbe() {

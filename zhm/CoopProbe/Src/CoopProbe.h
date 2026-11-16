@@ -7,12 +7,13 @@
 class ZDynamicPageController;
 
 // Works around co-op menu page data the game builds from destroyed objects:
-// keeps a copy of the last intact planning data and stores it instead of a
+// keeps a copy of the last planning response and stores it instead of a
 // broken one. Also logs crashes with their call stack.
 class CoopProbe : public IPluginInterface {
 public:
     ~CoopProbe() override;
     void Init() override;
+    void OnEngineInitialized() override;
 
 private:
     void KeepPlanning(const ZDynamicObject& p_Page, const char* p_Source);
