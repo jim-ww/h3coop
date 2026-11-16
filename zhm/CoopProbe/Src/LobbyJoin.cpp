@@ -5,10 +5,10 @@
 #include <Windows.h>
 
 #include <cstring>
+#include <mutex>
 
 namespace {
     constexpr int c_GameLobbyJoinRequested = 333;
-    constexpr int c_AllFriends = 0xFFFF;
 
     // Steam API structures, packed as steam_api64 packs them on x64.
     struct GameLobbyJoinRequested {
@@ -16,23 +16,24 @@ namespace {
         uint64_t m_SteamIdFriend;
     };
 
-    struct FriendGameInfo {
-        uint64_t m_GameId;
-        uint32_t m_GameIp;
-        uint16_t m_GamePort;
-        uint16_t m_QueryPort;
-        uint64_t m_SteamIdLobby;
-    };
-
     using RegisterCallback_t = void(__cdecl*)(void* p_Callback, int p_Id);
-    using SteamFriends_t = void*(__cdecl*)();
-    using GetFriendCount_t = int(__cdecl*)(void* p_Self, int p_Flags);
-    using GetFriendByIndex_t = uint64_t(__cdecl*)(void* p_Self, int p_Index, int p_Flags);
-    using GetFriendGamePlayed_t = bool(__cdecl*)(void* p_Self, uint64_t p_SteamId, FriendGameInfo* p_Info);
+    using Interface_t = void*(__cdecl*)();
+    using GetSteamId_t = uint64_t(__cdecl*)(void* p_Self);
+    using DistanceFilter_t = void(__cdecl*)(void* p_Self, int p_Filter);
+    using RequestLobbyList_t = uint64_t(__cdecl*)(void* p_Self);
+    using IsApiCallCompleted_t = bool(__cdecl*)(void* p_Self, uint64_t p_Call, bool* p_Failed);
+    using GetLobbyByIndex_t = uint64_t(__cdecl*)(void* p_Self, int p_Index);
+    using GetLobbyOwner_t = uint64_t(__cdecl*)(void* p_Self, uint64_t p_Lobby);
     using GetFriendPersonaName_t = const char*(__cdecl*)(void* p_Self, uint64_t p_SteamId);
+
+    constexpr int c_DistanceWorldwide = 3;
+    constexpr int c_MaxLobbies = 50;
 
     RegisterCallback_t g_RegisterCallback = nullptr;
     void* g_JoinCallback = nullptr;
+
+    std::mutex g_LobbiesMutex;
+    std::vector<LobbyJoin::Lobby> g_Lobbies;
 
     void __cdecl OnRegisterCallback(void* p_Callback, int p_Id) {
         if (p_Id == c_GameLobbyJoinRequested) {
@@ -102,49 +103,94 @@ bool LobbyJoin::HasCallback() {
     return g_JoinCallback != nullptr;
 }
 
-std::vector<LobbyJoin::Player> LobbyJoin::PlayersInLobbies() {
-    std::vector<Player> s_Players;
+void LobbyJoin::Update(bool p_Refresh) {
+    static void* s_Matchmaking = nullptr;
+    static void* s_Utils = nullptr;
+    static void* s_Friends = nullptr;
+    static void* s_User = nullptr;
+    static uint64_t s_PendingCall = 0;
 
-    const auto s_SteamFriends = SteamApi<SteamFriends_t>("SteamAPI_SteamFriends_v018");
-    const auto s_GetFriendCount = SteamApi<GetFriendCount_t>("SteamAPI_ISteamFriends_GetFriendCount");
-    const auto s_GetFriendByIndex = SteamApi<GetFriendByIndex_t>("SteamAPI_ISteamFriends_GetFriendByIndex");
-    const auto s_GetFriendGamePlayed = SteamApi<GetFriendGamePlayed_t>("SteamAPI_ISteamFriends_GetFriendGamePlayed");
-    const auto s_GetFriendPersonaName = SteamApi<GetFriendPersonaName_t>("SteamAPI_ISteamFriends_GetFriendPersonaName");
+    if (!s_Matchmaking) {
+        const auto s_GetMatchmaking = SteamApi<Interface_t>("SteamAPI_SteamMatchmaking_v009");
+        const auto s_GetUtils = SteamApi<Interface_t>("SteamAPI_SteamUtils_v011");
+        const auto s_GetFriends = SteamApi<Interface_t>("SteamAPI_SteamFriends_v018");
+        const auto s_GetUser = SteamApi<Interface_t>("SteamAPI_SteamUser_v023");
 
-    if (!s_SteamFriends || !s_GetFriendCount || !s_GetFriendByIndex || !s_GetFriendGamePlayed || !s_GetFriendPersonaName) {
-        return s_Players;
+        if (!s_GetMatchmaking || !s_GetUtils || !s_GetFriends || !s_GetUser) {
+            return;
+        }
+
+        s_Matchmaking = s_GetMatchmaking();
+        s_Utils = s_GetUtils();
+        s_Friends = s_GetFriends();
+        s_User = s_GetUser();
+
+        if (!s_Matchmaking || !s_Utils || !s_Friends || !s_User) {
+            s_Matchmaking = nullptr;
+            return;
+        }
     }
 
-    void* s_Friends = s_SteamFriends();
-    if (!s_Friends) {
-        return s_Players;
+    if (!s_PendingCall) {
+        if (p_Refresh) {
+            SteamApi<DistanceFilter_t>("SteamAPI_ISteamMatchmaking_AddRequestLobbyListDistanceFilter")(
+                s_Matchmaking, c_DistanceWorldwide
+            );
+            s_PendingCall = SteamApi<RequestLobbyList_t>("SteamAPI_ISteamMatchmaking_RequestLobbyList")(s_Matchmaking);
+        }
+        return;
     }
 
-    const int s_Count = s_GetFriendCount(s_Friends, c_AllFriends);
+    bool s_Failed = false;
+    if (!SteamApi<IsApiCallCompleted_t>("SteamAPI_ISteamUtils_IsAPICallCompleted")(s_Utils, s_PendingCall, &s_Failed)) {
+        return;
+    }
 
-    for (int i = 0; i < s_Count; ++i) {
-        const uint64_t s_Id = s_GetFriendByIndex(s_Friends, i, c_AllFriends);
-        FriendGameInfo s_Info {};
+    s_PendingCall = 0;
 
-        if (!s_GetFriendGamePlayed(s_Friends, s_Id, &s_Info) || !s_Info.m_SteamIdLobby) {
+    if (s_Failed) {
+        return;
+    }
+
+    const auto s_GetLobbyByIndex = SteamApi<GetLobbyByIndex_t>("SteamAPI_ISteamMatchmaking_GetLobbyByIndex");
+    const auto s_GetLobbyOwner = SteamApi<GetLobbyOwner_t>("SteamAPI_ISteamMatchmaking_GetLobbyOwner");
+    const auto s_GetName = SteamApi<GetFriendPersonaName_t>("SteamAPI_ISteamFriends_GetFriendPersonaName");
+    const uint64_t s_Self = SteamApi<GetSteamId_t>("SteamAPI_ISteamUser_GetSteamID")(s_User);
+
+    std::vector<Lobby> s_Lobbies;
+
+    for (int i = 0; i < c_MaxLobbies; ++i) {
+        const uint64_t s_Lobby = s_GetLobbyByIndex(s_Matchmaking, i);
+        if (!s_Lobby) {
+            break;
+        }
+
+        const uint64_t s_Owner = s_GetLobbyOwner(s_Matchmaking, s_Lobby);
+        if (s_Owner == s_Self) {
             continue;
         }
 
-        const char* s_Name = s_GetFriendPersonaName(s_Friends, s_Id);
-        s_Players.push_back({ s_Id, s_Info.m_SteamIdLobby, s_Name ? s_Name : "" });
+        const char* s_Name = s_GetName(s_Friends, s_Owner);
+        s_Lobbies.push_back({ s_Lobby, s_Owner, s_Name ? s_Name : "" });
     }
 
-    return s_Players;
+    std::lock_guard s_Lock(g_LobbiesMutex);
+    g_Lobbies = std::move(s_Lobbies);
 }
 
-void LobbyJoin::Join(const Player& p_Player) {
+std::vector<LobbyJoin::Lobby> LobbyJoin::Lobbies() {
+    std::lock_guard s_Lock(g_LobbiesMutex);
+    return g_Lobbies;
+}
+
+void LobbyJoin::Join(const Lobby& p_Lobby) {
     if (!g_JoinCallback) {
         return;
     }
 
-    Logger::Info("[CoopProbe] joining {}'s lobby {}", p_Player.m_Name, p_Player.m_LobbyId);
+    Logger::Info("[CoopProbe] joining {}'s lobby {}", p_Lobby.m_OwnerName, p_Lobby.m_LobbyId);
 
-    GameLobbyJoinRequested s_Request { p_Player.m_LobbyId, p_Player.m_SteamId };
+    GameLobbyJoinRequested s_Request { p_Lobby.m_LobbyId, p_Lobby.m_OwnerId };
 
     // CCallbackBase vtable as MSVC lays it out: Run(void*, bool, SteamAPICall_t),
     // Run(void*), GetCallbackSizeBytes(). Run(void*) calls the game's handler.

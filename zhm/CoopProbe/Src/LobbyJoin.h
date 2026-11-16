@@ -5,14 +5,14 @@
 #include <vector>
 
 // Joins another player's lobby the way an accepted invite does: the game's own
-// GameLobbyJoinRequested_t callback runs with the lobby and the player. Steam
+// GameLobbyJoinRequested_t callback runs with the lobby and its owner. Steam
 // here is whatever implements the Steam API (on our LAN, the emulator); no
 // Steam servers are involved.
 namespace LobbyJoin {
-    struct Player {
-        uint64_t m_SteamId;
+    struct Lobby {
         uint64_t m_LobbyId;
-        std::string m_Name;
+        uint64_t m_OwnerId;
+        std::string m_OwnerName;
     };
 
     // Catches the game's callback registration; call before the game sets up
@@ -21,10 +21,13 @@ namespace LobbyJoin {
 
     bool HasCallback();
 
-    // Players the Steam API knows of who are in a lobby of this game.
-    std::vector<Player> PlayersInLobbies();
+    // Asks for the lobby list now and then and collects the answer. Call on
+    // the game's main thread, where Steam calls normally run.
+    void Update(bool p_Refresh);
 
-    // Delivers the join request to the game. Call on the game's main thread,
-    // where Steam callbacks normally run.
-    void Join(const Player& p_Player);
+    // Other players' lobbies from the last finished lobby list request.
+    std::vector<Lobby> Lobbies();
+
+    // Delivers the join request to the game. Call on the game's main thread.
+    void Join(const Lobby& p_Lobby);
 }

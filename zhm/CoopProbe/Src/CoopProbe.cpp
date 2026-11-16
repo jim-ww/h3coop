@@ -223,7 +223,19 @@ void CoopProbe::OnEngineInitialized() {
 }
 
 void CoopProbe::OnFrameUpdate(const SGameUpdateEvent& p_UpdateEvent) {
-    std::optional<LobbyJoin::Player> s_Join;
+    bool s_Refresh = false;
+
+    if (m_ShowJoinWindow) {
+        m_SinceLobbyRefresh += p_UpdateEvent.m_RealTimeDelta.ToSeconds();
+        s_Refresh = m_SinceLobbyRefresh >= 3.f;
+        if (s_Refresh) {
+            m_SinceLobbyRefresh = 0.f;
+        }
+    }
+
+    LobbyJoin::Update(s_Refresh);
+
+    std::optional<LobbyJoin::Lobby> s_Join;
 
     {
         std::lock_guard s_Lock(m_JoinMutex);
@@ -251,20 +263,20 @@ void CoopProbe::OnDrawUI(bool p_HasFocus) {
             ImGui::TextUnformatted("The game's lobby join callback was not caught; joining is unavailable.");
         }
         else {
-            const auto s_Players = LobbyJoin::PlayersInLobbies();
+            const auto s_Lobbies = LobbyJoin::Lobbies();
 
-            if (s_Players.empty()) {
-                ImGui::TextUnformatted("Nobody is in a lobby. The host searches for players first.");
+            if (s_Lobbies.empty()) {
+                ImGui::TextUnformatted("No lobbies found yet. The host searches for players first; the list refreshes every few seconds.");
             }
 
-            for (const auto& s_Player : s_Players) {
-                ImGui::PushID(static_cast<int>(s_Player.m_SteamId));
-                ImGui::Text("%s (lobby %llu)", s_Player.m_Name.c_str(), static_cast<unsigned long long>(s_Player.m_LobbyId));
+            for (const auto& s_Lobby : s_Lobbies) {
+                ImGui::PushID(static_cast<int>(s_Lobby.m_LobbyId));
+                ImGui::Text("%s (lobby %llu)", s_Lobby.m_OwnerName.c_str(), static_cast<unsigned long long>(s_Lobby.m_LobbyId));
                 ImGui::SameLine();
 
                 if (ImGui::Button("Join")) {
                     std::lock_guard s_Lock(m_JoinMutex);
-                    m_PendingJoin = s_Player;
+                    m_PendingJoin = s_Lobby;
                 }
 
                 ImGui::PopID();

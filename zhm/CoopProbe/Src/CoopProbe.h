@@ -38,7 +38,8 @@ private:
 
     bool m_ShowJoinWindow = false;
     std::mutex m_JoinMutex;
-    std::optional<LobbyJoin::Player> m_PendingJoin; // joined on the next frame
+    std::optional<LobbyJoin::Lobby> m_PendingJoin; // joined on the next frame
+    float m_SinceLobbyRefresh = 0.f;
 };
 
 DECLARE_ZHM_PLUGIN(CoopProbe)
