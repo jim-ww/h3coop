@@ -204,6 +204,20 @@ namespace {
             return;
         }
 
+        if (s_Command == "movement") {
+            int s_Slot = -1, s_Index = -1;
+            s_Words >> s_Slot >> s_Index;
+
+            if (s_Index >= 0) {
+                p_Out << (Players::ChangeMovement(s_Slot, s_Index) ? "switched\n" : "error: cannot switch\n");
+            }
+
+            for (const auto& s_Line : Players::Movements(s_Slot)) {
+                p_Out << s_Line << "\n";
+            }
+            return;
+        }
+
         if (s_Command == "snap") {
             int s_Slot = -1;
             s_Words >> s_Slot;

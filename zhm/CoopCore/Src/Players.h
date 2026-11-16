@@ -14,6 +14,14 @@ namespace Players {
     void* Spatial(int p_Slot); // its ZSpatialEntity
     void* EntityRef(int p_Slot); // the raw pointer inside its ZEntityRef
 
+    // A Hitman's movement modes (ZHitman5+0xAA8...), marking the current one
+    // (ZHitman5+0xAA0).
+    std::vector<std::string> Movements(int p_Slot);
+
+    // Switches a Hitman to one of its movement modes through the game's own
+    // switch. Call on the main thread.
+    bool ChangeMovement(int p_Slot, int p_Index);
+
     // Puts player slot N's Hitman at a world position, keeping its rotation,
     // through its m_mTransform property.
     bool Move(int p_Slot, float p_X, float p_Y, float p_Z);

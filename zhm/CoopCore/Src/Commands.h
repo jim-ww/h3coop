@@ -15,6 +15,8 @@
 //                               with a slot, skip its updates (-1: none)
 //   transforms <slot>           skip only the transform the Hitman update
 //                               writes for a slot (-1: none)
+//   movement <slot> [index]     a Hitman's movement modes; with an index,
+//                               switch to that one
 //   snap <slot>                 apply a slot's replicated properties as
 //                               received, without blending (-1: none)
 //   trace <slot>                record call stacks changing a slot's

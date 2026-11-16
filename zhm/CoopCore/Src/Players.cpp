@@ -189,3 +189,53 @@ bool Players::Move(int p_Slot, float p_X, float p_Y, float p_Z) {
     s_Transform.Trans = { p_X, p_Y, p_Z };
     return s_Hitman.SetProperty("m_mTransform", s_Transform);
 }
+
+namespace {
+    // HITMAN3.exe 3.290.1: switches a Hitman's movement mode,
+    // (ZHitman5*, index, ?, bool).
+    constexpr uintptr_t c_ChangeMovementRva = 0x2F6E60;
+    constexpr size_t c_CurrentMovementOffset = 0xAA0;
+    constexpr size_t c_MovementsOffset = 0xAA8;
+    constexpr int c_MaxMovements = 48;
+}
+
+std::vector<std::string> Players::Movements(int p_Slot) {
+    std::vector<std::string> s_Lines;
+    const auto s_Hitman = reinterpret_cast<uintptr_t>(Hitman(p_Slot));
+
+    if (!s_Hitman) {
+        s_Lines.emplace_back("no Hitman in that slot");
+        return s_Lines;
+    }
+
+    uintptr_t s_Current = 0;
+    Memory::Read(s_Hitman + c_CurrentMovementOffset, s_Current);
+
+    for (int i = 0; i < c_MaxMovements; ++i) {
+        uintptr_t s_Movement = 0;
+        if (!Memory::Read(s_Hitman + c_MovementsOffset + i * sizeof(uintptr_t), s_Movement) || !s_Movement) {
+            continue;
+        }
+
+        const auto s_Class = Memory::ClassName(s_Movement);
+        if (s_Class.find("Movement") == std::string::npos) {
+            continue;
+        }
+
+        s_Lines.push_back(std::to_string(i) + ": " + s_Class + (s_Movement == s_Current ? " (current)" : ""));
+    }
+
+    return s_Lines;
+}
+
+bool Players::ChangeMovement(int p_Slot, int p_Index) {
+    void* s_Hitman = Hitman(p_Slot);
+    if (!s_Hitman || p_Index < 0 || p_Index >= c_MaxMovements) {
+        return false;
+    }
+
+    using ChangeMovement_t = void(__fastcall*)(void* p_Hitman, int p_Index, void* p_Request, bool p_Flag);
+    const auto s_Change = reinterpret_cast<ChangeMovement_t>(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) + c_ChangeMovementRva);
+    s_Change(s_Hitman, p_Index, nullptr, false);
+    return true;
+}
