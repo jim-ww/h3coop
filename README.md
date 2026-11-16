@@ -33,11 +33,15 @@ ship two-player bricks. h3coop gets two players into one session on other maps.
     writes the running game's memory (see `Commands.h`)
 - `zhm/build.sh` cross-builds against ZHMModSDK 4.2.1 (must match the
   installed SDK) in about 30 s and installs changed DLLs into `Retail/mods`
-- `re/`: `analyze.sh` runs a one-time Ghidra analysis of the game into
-  `.re/`; `query.sh decompile|xrefs|symbols|field ...` asks it questions
-- `p2/`: a second emulated player (Player2) on the same PC: own emulator
-  settings (port 47585), own UMU prefix, own log folder, same game files.
-  Run `p2/launch-p2.sh` after Peacock and the first instance.
+- `re/`: a Ghidra project of the game in `.re/`
+  - `import-all.sh` builds it (about 45 min; rerun after game updates):
+    analysis, ZHMModSDK's named functions and globals, class layouts and
+    enums from the SDK headers and ZHMTools' generated types, SDK
+    signatures, virtual functions named by class and slot, our findings
+  - `runtime-types.sh [1|2]` adds the running game's type registry:
+    property fields, enums, constructors and input pin handlers
+  - `query.sh decompile|xrefs|symbols|field ...` asks questions,
+    `annotate.sh findings.tsv` saves what we learn (`findings.tsv`)
 
 Networking stays local: the gbe_fork emulator carries lobbies and P2P over
 LAN/WireGuard (`steam_settings/custom_broadcasts.txt`), Peacock is the server.
@@ -70,15 +74,7 @@ Open:
 
 ## Next
 
-1. Knowledge import into the Ghidra project, once `re/analyze.sh` finishes
-   (one-time, rerun after game updates):
-   - ZHMModSDK's ~240 pattern-found functions, hooks and globals, by name
-   - class layouts from the SDK headers and ZHMTools' generated HITMAN 3
-     types (770 types, 408 enums), as Ghidra structs and enums
-   - the game's runtime type registry (entity classes, their properties
-     and offsets), dumped through the command channel
-   - virtual function names per RTTI class, our own findings, and a
-     rename query so new findings stay in the project
+1. Apply the runtime type registry (`re/runtime-types.sh`) once a game runs.
 2. Player 2's Hitman on the host: the host runs it but it lacks flag bit
    0x10000000, so movement and agility code get an empty entity and the
    client is pulled back. Test setting the bit live, then fix properly.
