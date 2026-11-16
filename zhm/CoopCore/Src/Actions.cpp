@@ -1,6 +1,7 @@
 #include "Actions.h"
 
 #include "Logging.h"
+#include "Memory.h"
 #include "Players.h"
 
 #include <MinHook.h>
@@ -27,11 +28,22 @@ namespace {
     // animation (ZClosetEntity's hide pin, for one), looks up "the local
     // player" by comparing each player's ZNetPlayer GUID (+0x58) with
     // RakPeer's own GUID (vtable slot 50), so the local Hitman would act
-    // instead. Those pins run as the player who last performed an action
-    // (the pin fires after the animation, seconds later).
+    // instead. Those pins (hide in a closet, get out of it) fire after the
+    // animation, seconds later. The host performs every action, so there
+    // they run as the player who last performed one. A client does not
+    // perform them (ZSubaction's activation returns early there); the pins
+    // arrive with the host's replicated entity state, before the host's
+    // message, so there they run as the local player if it asked for an
+    // action just before, otherwise as the other player.
     constexpr uintptr_t c_PerformRva = 0x1C4400;
     constexpr uintptr_t c_ClosetHideRva = 0x4F9090;
+    constexpr uintptr_t c_ClosetLeaveRva = 0x4F91E0;
     constexpr ULONGLONG c_ActorMemoryMs = 15000;
+    constexpr ULONGLONG c_RequestMemoryMs = 6000;
+
+    // HITMAN3.exe 3.290.1: ZNetworkComponent, its byte +0x11 is 1 on the host
+    // and 2 on a client.
+    constexpr uintptr_t c_NetworkRva = 0x3194FD0;
     constexpr uintptr_t c_MyGuidRva = 0x11416C0;
     constexpr size_t c_NetPlayerGuidOffset = 0x58;
 
@@ -41,6 +53,7 @@ namespace {
 
     using Pin_t = void(__fastcall*)(void* p_Entity, void* p_Data);
     Pin_t g_ClosetHide = nullptr;
+    Pin_t g_ClosetLeave = nullptr;
 
     using Perform_t = void*(__fastcall*)(void* p_Action, void** p_Hitman, uintptr_t p_C, uintptr_t p_D);
     Perform_t g_Perform = nullptr;
@@ -57,9 +70,40 @@ namespace {
     thread_local bool t_Acting = false;
     thread_local uint64_t t_ActingGuid = 0;
 
-    // The player slot that last performed an action, and when.
+    // The player slot that last performed an action, and when; when the
+    // local player last asked for one.
     int g_LastActor = -1;
     ULONGLONG g_LastActedAt = 0;
+    ULONGLONG g_LastRequestAt = 0;
+
+    bool IsClient() {
+        uintptr_t s_Network = 0;
+        uint8_t s_Role = 0;
+        Memory::Read(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) + c_NetworkRva, s_Network);
+        return s_Network && Memory::Read(s_Network + 0x11, s_Role) && s_Role == 2;
+    }
+
+    // The player a closet pin acts for.
+    int PinActor() {
+        const ULONGLONG s_Now = GetTickCount64();
+
+        if (!IsClient()) {
+            return s_Now - g_LastActedAt < c_ActorMemoryMs ? g_LastActor : -1;
+        }
+
+        const int s_Local = Players::LocalMultiplayerSlot();
+        if (s_Now - g_LastRequestAt < c_RequestMemoryMs) {
+            return s_Local;
+        }
+
+        for (int i = 0; i < 4; ++i) {
+            if (i != s_Local && Players::Hitman(i)) {
+                return i;
+            }
+        }
+
+        return -1;
+    }
 
     // Runs a call as a player slot when it is a remote one.
     template <typename F>
@@ -98,8 +142,73 @@ namespace {
         }
     }
 
+    bool IsHiding(int p_Slot) {
+        bool s_Current = false;
+        return Players::MovementIndex(p_Slot, "ZHM5MovementHideInCloset", &s_Current) >= 0 && s_Current;
+    }
+
+    bool Position(int p_Slot, float (&p_Position)[3]) {
+        const auto s_Spatial = reinterpret_cast<uintptr_t>(Players::Spatial(p_Slot));
+        return s_Spatial && Memory::Read(s_Spatial + 0x44, p_Position);
+    }
+
+    // A closet's subactions (hide, get out) show for every player near it, so
+    // one not hiding could make the player inside get out. Refuses a
+    // subaction from a player not hiding while another one hides close by.
+    constexpr float c_ClosetReach = 3.f;
+
+    bool IsOthersCloset(void* p_Action, int p_Slot) {
+        if (p_Slot < 0 || IsHiding(p_Slot) || Memory::ClassName(reinterpret_cast<uintptr_t>(p_Action)) != ".?AVZSubaction@@") {
+            return false;
+        }
+
+        float s_Actor[3];
+        if (!Position(p_Slot, s_Actor)) {
+            return false;
+        }
+
+        for (int i = 0; i < 4; ++i) {
+            float s_Other[3];
+            if (i == p_Slot || !IsHiding(i) || !Position(i, s_Other)) {
+                continue;
+            }
+
+            const float s_Dx = s_Other[0] - s_Actor[0], s_Dy = s_Other[1] - s_Actor[1], s_Dz = s_Other[2] - s_Actor[2];
+            if (s_Dx * s_Dx + s_Dy * s_Dy + s_Dz * s_Dz < c_ClosetReach * c_ClosetReach) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // HITMAN3.exe 3.290.1: the local player asks to perform an action,
+    // (?, ZEntityRef* hitman, ?, {?, action}*): a client sends the request to
+    // the host (0x2A), the host performs it and tells everyone (0x2B).
+    constexpr uintptr_t c_RequestRva = 0x35F020;
+
+    using Request_t = void(__fastcall*)(void* p_A, void** p_Hitman, uintptr_t p_C, void** p_Action);
+    Request_t g_Request = nullptr;
+
+    void __fastcall OnRequest(void* p_A, void** p_Hitman, uintptr_t p_C, void** p_Action) {
+        const int s_Slot = Players::SlotOfEntityRef(p_Hitman ? *p_Hitman : nullptr);
+
+        if (p_Action && IsOthersCloset(p_Action[1], s_Slot)) {
+            Logger::Info("[CoopProbe] refused subaction {} from slot {}: another player hides there", p_Action[1], s_Slot);
+            p_Action[0] = nullptr; // the request is handled, as the game does after sending it
+            return;
+        }
+
+        if (s_Slot >= 0 && s_Slot == Players::LocalMultiplayerSlot()) {
+            g_LastRequestAt = GetTickCount64();
+        }
+
+        g_Request(p_A, p_Hitman, p_C, p_Action);
+    }
+
     void* __fastcall OnPerform(void* p_Action, void** p_Hitman, uintptr_t p_C, uintptr_t p_D) {
         const int s_Slot = Players::SlotOfEntityRef(p_Hitman ? *p_Hitman : nullptr);
+
 
         if (s_Slot >= 0) {
             g_LastActor = s_Slot;
@@ -109,13 +218,19 @@ namespace {
         return RunAs(s_Slot, [&] { return g_Perform(p_Action, p_Hitman, p_C, p_D); });
     }
 
-    void __fastcall OnClosetHide(void* p_Closet, void* p_Data) {
-        const int s_Slot = GetTickCount64() - g_LastActedAt < c_ActorMemoryMs ? g_LastActor : -1;
-        g_LastActor = -1;
-        RunAs(s_Slot, [&] {
-            g_ClosetHide(p_Closet, p_Data);
+    void RunAsPinActor(Pin_t p_Pin, void* p_Entity, void* p_Data) {
+        RunAs(PinActor(), [&] {
+            p_Pin(p_Entity, p_Data);
             return 0;
         });
+    }
+
+    void __fastcall OnClosetHide(void* p_Closet, void* p_Data) {
+        RunAsPinActor(g_ClosetHide, p_Closet, p_Data);
+    }
+
+    void __fastcall OnClosetLeave(void* p_Closet, void* p_Data) {
+        RunAsPinActor(g_ClosetLeave, p_Closet, p_Data);
     }
 
     Guid* __fastcall OnMyGuid(void* p_Peer, Guid* p_Out) {
@@ -135,8 +250,10 @@ void Actions::Install() {
     for (const auto [s_Rva, s_Detour, s_Original] : {
              std::tuple { c_ScheduleRva, reinterpret_cast<void*>(&OnSchedule), reinterpret_cast<void**>(&g_Schedule) },
              std::tuple { c_CollectRva, reinterpret_cast<void*>(&OnCollect), reinterpret_cast<void**>(&g_Collect) },
+             std::tuple { c_RequestRva, reinterpret_cast<void*>(&OnRequest), reinterpret_cast<void**>(&g_Request) },
              std::tuple { c_PerformRva, reinterpret_cast<void*>(&OnPerform), reinterpret_cast<void**>(&g_Perform) },
              std::tuple { c_ClosetHideRva, reinterpret_cast<void*>(&OnClosetHide), reinterpret_cast<void**>(&g_ClosetHide) },
+             std::tuple { c_ClosetLeaveRva, reinterpret_cast<void*>(&OnClosetLeave), reinterpret_cast<void**>(&g_ClosetLeave) },
              std::tuple { c_MyGuidRva, reinterpret_cast<void*>(&OnMyGuid), reinterpret_cast<void**>(&g_MyGuid) },
          }) {
         const auto s_Target = reinterpret_cast<void*>(s_Game + s_Rva);
