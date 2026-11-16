@@ -2,6 +2,7 @@
 
 #include "Commands.h"
 #include "CrashLog.h"
+#include "Actions.h"
 #include "GuardedCalls.h"
 #include "HitmanUpdate.h"
 #include "LobbyJoin.h"
@@ -78,6 +79,7 @@ COOP_EXPORT void CoopCore_Load(const CoopHost* p_Host) {
     MissingResources::Install();
     GuardedCalls::Install();
     HitmanUpdate::Install();
+    Actions::Install();
 
     Log("[CoopProbe] core loaded");
 }
