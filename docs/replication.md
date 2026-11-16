@@ -25,20 +25,15 @@ define it:
 
 ## What that means in play
 
-The host runs every character, NPCs and remote players alike; a remote
-player's Hitman on the host is driven by that player's replicated input and
+The host owns the world (NPCs, items, physics, animation). Every machine
+simulates every player's Hitman from that player's replicated input and
 camera.
 
 - Aiming and shooting work: the client's input and camera reach the host,
   which fires with its copy of the client's Hitman; NPC reactions are host
   state and reach everyone.
-- The host sees the client walk: its copy of the client's Hitman moves from
-  the client's input.
-- The client does not see itself walk: nothing sends the host's copy of the
-  client's Hitman back. The client's own copy never leaves its starting
-  movement mode (`ZHitman5+0xAA0` is `ZHM5MovementCover` on the client,
-  `ZHM5MovementLocomotion` on the host) and stays at the spawn. In sniper
-  co-op players never moved, so this was never needed.
+- Walking works both ways once the joining player's Hitman leaves its spawn
+  cover (see Movement below).
 - Items a client drops do not appear on the host: items are host-owned, so a
   client's change to its own copy is never sent.
 
