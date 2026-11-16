@@ -2,6 +2,7 @@
 
 #include "Logging.h"
 #include "GuardedCalls.h"
+#include "Players.h"
 #include "MissingResources.h"
 
 #include <Glacier/SGameUpdateEvent.h>
@@ -143,16 +144,29 @@ namespace {
     }
 
     // Logs access violations with the faulting call stack, so crashes can be
-    // located from the log alone. The game handles a few of these itself, so
-    // this also logs some harmless ones; the last one before a crash matters.
+    // located from the log alone. The game handles a few of these itself, and
+    // guarded calls fault every frame, so each faulting address is logged once;
+    // the last one before a crash matters.
     LONG CALLBACK OnException(PEXCEPTION_POINTERS p_Info) {
-        static int s_Logged = 0;
+        static void* s_Seen[64] = {};
+        static int s_SeenCount = 0;
 
-        if (p_Info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || s_Logged >= 32) {
+        if (p_Info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) {
             return EXCEPTION_CONTINUE_SEARCH;
         }
 
-        ++s_Logged;
+        void* s_Address = p_Info->ExceptionRecord->ExceptionAddress;
+        for (int i = 0; i < s_SeenCount; ++i) {
+            if (s_Seen[i] == s_Address) {
+                return EXCEPTION_CONTINUE_SEARCH;
+            }
+        }
+
+        if (s_SeenCount == 64) {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+
+        s_Seen[s_SeenCount++] = s_Address;
         const auto* s_Record = p_Info->ExceptionRecord;
         Log("[CoopProbe] access violation {} address {:#x}, stack:",
             s_Record->ExceptionInformation[0] == 1 ? "writing" : "reading", s_Record->ExceptionInformation[1]);
@@ -239,6 +253,20 @@ void CoopProbe::OnFrameUpdate(const SGameUpdateEvent& p_UpdateEvent) {
 
     LobbyJoin::Update(s_Refresh);
 
+    // The players overview, logged when it changes, checked every 2 s.
+    m_SincePlayersLog += p_UpdateEvent.m_RealTimeDelta.ToSeconds();
+    if (m_SincePlayersLog >= 2.f) {
+        m_SincePlayersLog = 0.f;
+        auto s_Players = Players::Describe();
+
+        if (s_Players != m_LastPlayers) {
+            for (const auto& s_Line : s_Players) {
+                Log("[CoopProbe] {}", s_Line);
+            }
+            m_LastPlayers = std::move(s_Players);
+        }
+    }
+
     std::optional<LobbyJoin::Lobby> s_Join;
 
     {
@@ -255,9 +283,23 @@ void CoopProbe::OnDrawMenu() {
     if (ImGui::Button("Co-op: join a lobby")) {
         m_ShowJoinWindow = !m_ShowJoinWindow;
     }
+
+    if (ImGui::Button("Co-op: players")) {
+        m_ShowPlayersWindow = !m_ShowPlayersWindow;
+    }
 }
 
 void CoopProbe::OnDrawUI(bool p_HasFocus) {
+    if (m_ShowPlayersWindow) {
+        if (ImGui::Begin("Co-op: players", &m_ShowPlayersWindow)) {
+            for (const auto& s_Line : Players::Describe()) {
+                ImGui::TextUnformatted(s_Line.c_str());
+            }
+        }
+
+        ImGui::End();
+    }
+
     if (!m_ShowJoinWindow) {
         return;
     }

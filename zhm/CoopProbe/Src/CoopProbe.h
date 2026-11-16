@@ -9,6 +9,8 @@
 #include <atomic>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <vector>
 
 class ZDynamicPageController;
 struct SGameUpdateEvent;
@@ -37,6 +39,9 @@ private:
     bool m_HasPlanning = false;
 
     bool m_ShowJoinWindow = false;
+    bool m_ShowPlayersWindow = false;
+    float m_SincePlayersLog = 0.f;
+    std::vector<std::string> m_LastPlayers;
     std::mutex m_JoinMutex;
     std::optional<LobbyJoin::Lobby> m_PendingJoin; // joined on the next frame
     float m_SinceLobbyRefresh = 0.f;
