@@ -44,12 +44,22 @@ curl="$(nix build --inputs-from "$sdk" nixpkgs#curl.out --no-link --print-out-pa
 python="$(nix build --inputs-from "$sdk" nixpkgs#python3 --no-link --print-out-paths)/bin"
 
 cd "$sdk"
+
+# CPM compares the directory cached at the first configure with its own real
+# path and silently skips loading if they differ; keep the cache on the real one.
+if [ -f "$build/CMakeCache.txt" ]; then
+    sed -i "s|^CPM_DIRECTORY:INTERNAL=.*|CPM_DIRECTORY:INTERNAL=$(realpath "$build/cmake")|" "$build/CMakeCache.txt"
+fi
+
 nix develop --command bash -c "
     set -e
     [ -L External/vcpkg/vcpkg ] && rm External/vcpkg/vcpkg && ./External/vcpkg/bootstrap-vcpkg.sh -disableMetrics
     $patchelf --set-interpreter $loader External/vcpkg/vcpkg
     export LD_LIBRARY_PATH=$curl VCPKG_FORCE_SYSTEM_BINARIES=1 PATH=$python:\$PATH
     export VCPKG_DEFAULT_BINARY_CACHE=$cache
+    # The dev shell adds an rpath under the real (space-containing) directory,
+    # which splits into two arguments when vcpkg links host tools.
+    export NIX_LDFLAGS=\"\$(sed 's|-rpath [^ ]*/HITMAN 3/[^ ]*||' <<<\"\$NIX_LDFLAGS\")\"
     [ -d .xwin/splat/crt/include ] || XWIN_SDK_VERSION=10.0.22621 bash cmake/scripts/fetch-xwin.sh
     [ -f $build/build.ninja ] || cmake --preset x64-Release-Cross
     cmake --build $build --target ${mods[*]}
