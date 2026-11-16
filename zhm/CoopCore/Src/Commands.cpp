@@ -1,5 +1,6 @@
 #include "Commands.h"
 
+#include "HitmanUpdate.h"
 #include "Log.h"
 #include "Memory.h"
 #include "Players.h"
@@ -200,6 +201,38 @@ namespace {
 
         if (s_Command == "types") {
             p_Out << Types::Dump(FilePath("-types.json").c_str()) << "\n";
+            return;
+        }
+
+        if (s_Command == "trace") {
+            int s_Slot = -1;
+            s_Words >> s_Slot;
+            HitmanUpdate::TraceTransforms(s_Slot);
+            p_Out << "tracing transform changes of slot " << s_Slot << "\n";
+            return;
+        }
+
+        if (s_Command == "transforms") {
+            int s_Slot = -1;
+            s_Words >> s_Slot;
+            HitmanUpdate::SkipTransform(s_Slot);
+
+            for (const auto& s_Line : HitmanUpdate::Report()) {
+                p_Out << s_Line << "\n";
+            }
+            return;
+        }
+
+        if (s_Command == "updates") {
+            int s_Skip = -2;
+            s_Words >> s_Skip;
+            if (s_Skip != -2) {
+                HitmanUpdate::Skip(s_Skip);
+            }
+
+            for (const auto& s_Line : HitmanUpdate::Report()) {
+                p_Out << s_Line << "\n";
+            }
             return;
         }
 

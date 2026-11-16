@@ -11,6 +11,12 @@
 //   write <addr> <hex bytes>    write bytes, e.g. "write hitman1+0xe28 00000010"
 //   class <addr>                RTTI class of the object at addr
 //   move <slot> <x> <y> <z>     put a player's Hitman somewhere
+//   updates [slot]              Hitman updates per slot since last asked;
+//                               with a slot, skip its updates (-1: none)
+//   transforms <slot>           skip only the transform the Hitman update
+//                               writes for a slot (-1: none)
+//   trace <slot>                record call stacks changing a slot's
+//                               transform; shown by "updates" (-1: stop)
 //   watch <addr> [bytes]        log every instruction writing there (8 bytes)
 //   unwatch                     stop, and list the writers with call stacks
 //   where <addr>                module+offset of an address
