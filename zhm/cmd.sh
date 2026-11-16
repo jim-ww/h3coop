@@ -4,25 +4,30 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 
-case "${1:-}" in
-    1) dir="$here/../Retail" ;;
-    2) dir="$here/p2" ;;
+instance=${1:-}
+case "$instance" in
+    1) settings="$here/../steam_settings" ;;
+    2) settings="$here/p2/steam_settings" ;;
     *) echo "usage: $0 1|2 command..." >&2; exit 2 ;;
 esac
 shift
 
-rm -f "$dir/coop.out"
-printf '%s\n' "$@" > "$dir/coop.cmd.new"
-mv "$dir/coop.cmd.new" "$dir/coop.cmd"
+# Both games run in Retail/; their files carry the player's Steam ID.
+id=$(sed -n 's/^account_steamid=//p' "$settings/configs.user.ini")
+base="$here/../Retail/coop-$id"
+
+rm -f "$base.out"
+printf '%s\n' "$@" > "$base.cmd.new"
+mv "$base.cmd.new" "$base.cmd"
 
 for _ in $(seq 100); do
-    if grep -q '^-- done' "$dir/coop.out" 2>/dev/null; then
-        grep -v '^-- done' "$dir/coop.out"
+    if grep -q '^-- done' "$base.out" 2>/dev/null; then
+        grep -v '^-- done' "$base.out"
         exit 0
     fi
     sleep 0.1
 done
 
-rm -f "$dir/coop.cmd"
-echo "no answer from game $1 (not running, or its core is not loaded)" >&2
+rm -f "$base.cmd"
+echo "no answer from game $instance (not running, or its core is not loaded)" >&2
 exit 1

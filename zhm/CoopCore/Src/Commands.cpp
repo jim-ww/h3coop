@@ -1,5 +1,6 @@
 #include "Commands.h"
 
+#include "Log.h"
 #include "Players.h"
 #include "Types.h"
 
@@ -13,8 +14,32 @@
 #include <vector>
 
 namespace {
-    constexpr const char* c_InFile = "coop.cmd";
-    constexpr const char* c_OutFile = "coop.out";
+    // Both games on one PC run in Retail/, so the files carry the player's
+    // Steam ID: coop-<id>.cmd and coop-<id>.out next to HITMAN3.exe.
+    std::string FilePath(const char* p_Extension) {
+        using Interface_t = void*(__cdecl*)();
+        using GetSteamId_t = uint64_t(__cdecl*)(void* p_Self);
+        static std::string s_Base;
+
+        if (s_Base.empty()) {
+            const auto s_Steam = GetModuleHandleA("steam_api64.dll");
+            const auto s_GetUser = reinterpret_cast<Interface_t>(GetProcAddress(s_Steam, "SteamAPI_SteamUser_v023"));
+            const auto s_GetId = reinterpret_cast<GetSteamId_t>(GetProcAddress(s_Steam, "SteamAPI_ISteamUser_GetSteamID"));
+            void* s_User = s_GetUser ? s_GetUser() : nullptr;
+
+            if (!s_User || !s_GetId) {
+                return {};
+            }
+
+            char s_Exe[MAX_PATH];
+            GetModuleFileNameA(nullptr, s_Exe, MAX_PATH);
+            std::string s_Dir = s_Exe;
+            s_Base = s_Dir.substr(0, s_Dir.find_last_of('\\') + 1) + "coop-" + std::to_string(s_GetId(s_User));
+            Log("[CoopProbe] commands are read from {}.cmd", s_Base);
+        }
+
+        return s_Base + p_Extension;
+    }
 
     // Reads a pointer-sized value, or fails.
     bool ReadPointer(uintptr_t p_Address, uintptr_t& p_Value) {
@@ -223,7 +248,7 @@ namespace {
         p_Out << "> " << p_Line << "\n";
 
         if (s_Command == "types") {
-            p_Out << Types::Dump("coop-types.json") << "\n";
+            p_Out << Types::Dump(FilePath("-types.json").c_str()) << "\n";
             return;
         }
 
@@ -310,13 +335,14 @@ void Commands::Update(float p_Seconds) {
 
     s_Since = 0.f;
 
-    if (GetFileAttributesA(c_InFile) == INVALID_FILE_ATTRIBUTES) {
+    const auto s_InFile = FilePath(".cmd");
+    if (s_InFile.empty() || GetFileAttributesA(s_InFile.c_str()) == INVALID_FILE_ATTRIBUTES) {
         return;
     }
 
     std::vector<std::string> s_Lines;
     {
-        std::ifstream s_In(c_InFile);
+        std::ifstream s_In(s_InFile);
         std::string s_Line;
 
         while (std::getline(s_In, s_Line)) {
@@ -327,7 +353,7 @@ void Commands::Update(float p_Seconds) {
         }
     }
 
-    DeleteFileA(c_InFile);
+    DeleteFileA(s_InFile.c_str());
 
     std::ostringstream s_Out;
     for (const auto& s_Line : s_Lines) {
@@ -335,5 +361,5 @@ void Commands::Update(float p_Seconds) {
     }
     s_Out << "-- done\n";
 
-    std::ofstream(c_OutFile, std::ios::app) << s_Out.str();
+    std::ofstream(FilePath(".out"), std::ios::app) << s_Out.str();
 }
