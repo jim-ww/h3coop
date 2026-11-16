@@ -12,6 +12,8 @@ export GAMEID="${GAMEID:-umu-default}"
 export WINEDLLOVERRIDES="dinput8=n,b"
 # Both games run in Retail/; keep this one's shader cache apart from the
 # first's, so they never write one file at once.
+# Proton's gamepad accessibility helper only adds noise to the log.
+export PROTON_USE_XALIA=0
 export VKD3D_SHADER_CACHE_PATH="Z:${here//\//\\}"
 mkdir -p "$WINEPREFIX"
 
