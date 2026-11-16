@@ -22,6 +22,13 @@ namespace Players {
     // switch. Call on the main thread.
     bool ChangeMovement(int p_Slot, int p_Index);
 
+    // The local player's slot in a multiplayer session, or -1.
+    int LocalMultiplayerSlot();
+
+    // A Hitman's movement mode index by class name (e.g.
+    // "ZHM5MovementLocomotion"), or -1; and whether it is the current one.
+    int MovementIndex(int p_Slot, const char* p_Class, bool* p_Current = nullptr);
+
     // Puts player slot N's Hitman at a world position, keeping its rotation,
     // through its m_mTransform property.
     bool Move(int p_Slot, float p_X, float p_Y, float p_Z);

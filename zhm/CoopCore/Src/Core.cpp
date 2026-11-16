@@ -28,6 +28,40 @@ namespace {
     std::vector<std::string> g_LastPlayers;
     std::mutex g_JoinMutex;
     std::optional<LobbyJoin::Lobby> g_PendingJoin; // joined on the next frame
+
+    // A joining player's Hitman starts in the cover movement of its spawn and
+    // never leaves it on its own machine (sniper co-op never moved players),
+    // so it cannot walk there. For the first seconds of each Hitman of the
+    // local player, switch it from cover to locomotion.
+    void* g_SpawnedHitman = nullptr;
+    float g_SinceSpawn = 0.f;
+    constexpr float c_SpawnWindow = 5.f;
+
+    void LeaveSpawnCover(float p_Seconds) {
+        const int s_Slot = Players::LocalMultiplayerSlot();
+        void* s_Hitman = s_Slot >= 0 ? Players::Hitman(s_Slot) : nullptr;
+
+        if (s_Hitman != g_SpawnedHitman) {
+            g_SpawnedHitman = s_Hitman;
+            g_SinceSpawn = 0.f;
+        }
+
+        if (!s_Hitman || g_SinceSpawn > c_SpawnWindow) {
+            return;
+        }
+
+        g_SinceSpawn += p_Seconds;
+        bool s_InCover = false;
+
+        if (Players::MovementIndex(s_Slot, "ZHM5MovementCover", &s_InCover) < 0 || !s_InCover) {
+            return;
+        }
+
+        const int s_Locomotion = Players::MovementIndex(s_Slot, "ZHM5MovementLocomotion");
+        if (s_Locomotion >= 0 && Players::ChangeMovement(s_Slot, s_Locomotion)) {
+            Log("[CoopProbe] moved the local Hitman out of its spawn cover");
+        }
+    }
 }
 
 #define COOP_EXPORT extern "C" __declspec(dllexport)
@@ -71,6 +105,7 @@ COOP_EXPORT void CoopCore_Frame(float p_Seconds) {
 
     LobbyJoin::Update(s_Refresh);
     Commands::Update(p_Seconds);
+    LeaveSpawnCover(p_Seconds);
 
     // The players overview, logged when it changes, checked every 2 s.
     g_SincePlayersLog += p_Seconds;

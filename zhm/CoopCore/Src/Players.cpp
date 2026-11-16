@@ -239,3 +239,42 @@ bool Players::ChangeMovement(int p_Slot, int p_Index) {
     s_Change(s_Hitman, p_Index, nullptr, false);
     return true;
 }
+
+int Players::LocalMultiplayerSlot() {
+    if (!Globals::PlayerRegistry) {
+        return -1;
+    }
+
+    for (int i = 0; i < 4; ++i) {
+        const auto& s_Controller = Globals::PlayerRegistry->m_aPlayerData[i].m_Controller;
+        if (s_Controller.m_bLocalPlayer && s_Controller.m_bConnectedToMultiplayer && Entity(i)) {
+            return i;
+        }
+    }
+
+    return -1;
+}
+
+int Players::MovementIndex(int p_Slot, const char* p_Class, bool* p_Current) {
+    const auto s_Hitman = reinterpret_cast<uintptr_t>(Hitman(p_Slot));
+    if (!s_Hitman) {
+        return -1;
+    }
+
+    uintptr_t s_Current = 0;
+    Memory::Read(s_Hitman + c_CurrentMovementOffset, s_Current);
+    const std::string s_Wanted = std::string(".?AV") + p_Class + "@@";
+
+    for (int i = 0; i < c_MaxMovements; ++i) {
+        uintptr_t s_Movement = 0;
+        if (Memory::Read(s_Hitman + c_MovementsOffset + i * sizeof(uintptr_t), s_Movement) && s_Movement &&
+            Memory::ClassName(s_Movement) == s_Wanted) {
+            if (p_Current) {
+                *p_Current = s_Movement == s_Current;
+            }
+            return i;
+        }
+    }
+
+    return -1;
+}
