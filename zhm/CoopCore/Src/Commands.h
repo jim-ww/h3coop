@@ -32,6 +32,9 @@
 //   unhook <addr>|all           remove hooks
 //   scan <value>                where the game's writable data holds a
 //                               pointer-sized value (first 64)
+//   path <entity>               an entity's path (root id, then child ids)
+//                               from its IEntity interface, e.g. a replica's
+//                               +0x48; replicas hash it into their id
 //   call <addr> [args...]       call a function with up to four integer
 //                               arguments (address expressions), print rax
 //

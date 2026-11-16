@@ -40,7 +40,7 @@ ship two-player bricks. h3coop gets two players into one session on other maps.
     signatures, virtual functions named by class and slot, our findings
   - `runtime-types.sh [1|2]` adds the running game's type registry:
     property fields, enums, constructors and input pin handlers
-  - `query.sh decompile|xrefs|symbols|field ...` asks questions,
+  - `query.sh decompile|xrefs|symbols|functions|field ...` asks questions,
     `annotate.sh findings.tsv` saves what we learn (`findings.tsv`)
 
 Networking stays local: the gbe_fork emulator carries lobbies and P2P over

@@ -40,7 +40,7 @@ public class Query extends GhidraScript {
 
     private void answer(String[] args) throws Exception {
         if (args.length < 1) {
-            out.println("usage: decompile|xrefs|symbols|field ...");
+            out.println("usage: decompile|xrefs|symbols|functions|field ...");
             return;
         }
 
@@ -83,6 +83,16 @@ public class Query extends GhidraScript {
                         out.println(symbol.getAddress() + " " + name);
                         count++;
                     }
+                }
+            }
+            case "functions" -> {
+                Address start = address(args[1]);
+                Address end = address(args[2]);
+                for (Function function : currentProgram.getFunctionManager().getFunctions(start, true)) {
+                    if (function.getEntryPoint().compareTo(end) >= 0) {
+                        break;
+                    }
+                    out.println(function.getEntryPoint() + " " + function.getName(true) + " " + function.getBody().getNumAddresses());
                 }
             }
             case "field" -> {

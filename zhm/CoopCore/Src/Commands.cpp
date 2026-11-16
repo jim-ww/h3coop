@@ -282,6 +282,37 @@ namespace {
         p_Out << s_Shown << " of " << s_Total << " actions\n";
     }
 
+    // HITMAN3.exe 3.290.1: builds an entity's path (root id, up to ten ids,
+    // count at +0x58), (ZEntityManager*, out, ZEntityRef*); replicas hash it
+    // into their network id.
+    constexpr uintptr_t c_EntityPathRva = 0xF1E1B0;
+    constexpr uintptr_t c_EntityManagerRva = 0x318B3A0;
+
+    // The path of an entity given by its IEntity (ZEntityImpl) interface.
+    void EntityPath(uintptr_t p_Entity, std::ostream& p_Out) {
+        const auto s_Game = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+        uintptr_t s_Vtable = 0, s_GetRef = 0, s_Ref = 0;
+        uint8_t s_RefBuffer[16] = {};
+        uint64_t s_Path[12] = {};
+
+        if (!Memory::Read(p_Entity, s_Vtable) || !Memory::Read(s_Vtable + 0x28, s_GetRef) ||
+            !Memory::Call(s_GetRef, { p_Entity, reinterpret_cast<uintptr_t>(s_RefBuffer), 0, 0 }, s_Ref) || !s_Ref ||
+            !Memory::Call(s_Game + c_EntityPathRva, { s_Game + c_EntityManagerRva, reinterpret_cast<uintptr_t>(s_Path), s_Ref, 0 }, s_Ref)) {
+            p_Out << "error: no path\n";
+            return;
+        }
+
+        const int s_Count = static_cast<uint8_t>(s_Path[11]);
+        char s_Text[32];
+        snprintf(s_Text, sizeof(s_Text), "%016llx", static_cast<unsigned long long>(s_Path[0]));
+        p_Out << s_Text;
+        for (int i = 1; i <= s_Count && i <= 10; ++i) {
+            snprintf(s_Text, sizeof(s_Text), " %016llx", static_cast<unsigned long long>(s_Path[i]));
+            p_Out << s_Text;
+        }
+        p_Out << "\n";
+    }
+
     bool Address(const std::string& p_Text, uintptr_t& p_Value, std::ostream& p_Out) {
         std::string s_Error;
 
@@ -453,6 +484,13 @@ namespace {
 
             for (const auto s_Found : Scan(s_Address)) {
                 p_Out << "exe+" << std::hex << s_Found - reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) << std::dec << "\n";
+            }
+            return;
+        }
+
+        if (s_Command == "path") {
+            if (Address(s_Expression, s_Address, p_Out)) {
+                EntityPath(s_Address, p_Out);
             }
             return;
         }

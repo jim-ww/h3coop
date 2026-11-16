@@ -18,6 +18,7 @@ namespace {
 
     constexpr int c_MaxHooks = 16;
     constexpr int c_MaxSeen = 8;
+    constexpr int c_MaxObjects = 256;
 
     struct Seen {
         std::atomic<uintptr_t> m_Value;
@@ -36,7 +37,7 @@ namespace {
         uintptr_t m_Target;
         Function_t m_Original;
         std::atomic<int> m_Calls;
-        Seen m_Objects[c_MaxSeen];
+        Seen m_Objects[c_MaxObjects];
         Stack m_Stacks[c_MaxSeen];
         std::atomic<int> m_StackCount;
     };
@@ -45,7 +46,8 @@ namespace {
     std::mutex g_Mutex;
 
     // Counts a value among the first ones seen; later new ones are dropped.
-    void Count(Seen (&p_Seen)[c_MaxSeen], uintptr_t p_Value) {
+    template <size_t N>
+    void Count(Seen (&p_Seen)[N], uintptr_t p_Value) {
         for (auto& s_Seen : p_Seen) {
             uintptr_t s_Empty = 0;
 
