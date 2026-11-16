@@ -7,6 +7,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstring>
 #include <cstdio>
 #include <intrin.h>
 #include <mutex>
@@ -23,12 +24,21 @@ namespace {
         std::atomic<int> m_Hits;
     };
 
+    constexpr int c_StackFrames = 8;
+
+    struct Stack {
+        void* m_Frames[c_StackFrames];
+        int m_Count;
+        std::atomic<int> m_Hits;
+    };
+
     struct Slot {
         uintptr_t m_Target;
         Function_t m_Original;
         std::atomic<int> m_Calls;
         Seen m_Objects[c_MaxSeen];
-        Seen m_Callers[c_MaxSeen];
+        Stack m_Stacks[c_MaxSeen];
+        std::atomic<int> m_StackCount;
     };
 
     Slot g_Slots[c_MaxHooks];
@@ -46,12 +56,35 @@ namespace {
         }
     }
 
+    // Counts a call stack among the first distinct ones seen.
+    void CountStack(Slot& p_Slot) {
+        void* s_Frames[c_StackFrames];
+        const int s_Count = RtlCaptureStackBackTrace(2, c_StackFrames, s_Frames, nullptr);
+        const int s_Known = p_Slot.m_StackCount < c_MaxSeen ? p_Slot.m_StackCount.load() : c_MaxSeen;
+
+        for (int i = 0; i < s_Known; ++i) {
+            auto& s_Stack = p_Slot.m_Stacks[i];
+            if (s_Stack.m_Count == s_Count && !memcmp(s_Stack.m_Frames, s_Frames, s_Count * sizeof(void*))) {
+                ++s_Stack.m_Hits;
+                return;
+            }
+        }
+
+        const int s_New = p_Slot.m_StackCount++;
+        if (s_New < c_MaxSeen) {
+            auto& s_Stack = p_Slot.m_Stacks[s_New];
+            memcpy(s_Stack.m_Frames, s_Frames, sizeof(s_Frames));
+            s_Stack.m_Count = s_Count;
+            s_Stack.m_Hits = 1;
+        }
+    }
+
     template <int N>
     uintptr_t __fastcall Detour(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, uintptr_t e, uintptr_t f, uintptr_t g, uintptr_t h) {
         auto& s_Slot = g_Slots[N];
         ++s_Slot.m_Calls;
         Count(s_Slot.m_Objects, a);
-        Count(s_Slot.m_Callers, reinterpret_cast<uintptr_t>(_ReturnAddress()));
+        CountStack(s_Slot);
         return s_Slot.m_Original(a, b, c, d, e, f, g, h);
     }
 
@@ -100,10 +133,7 @@ std::string Probe::Hook(uintptr_t p_Function) {
             s_Seen.m_Value = 0;
             s_Seen.m_Hits = 0;
         }
-        for (auto& s_Seen : s_Slot.m_Callers) {
-            s_Seen.m_Value = 0;
-            s_Seen.m_Hits = 0;
-        }
+        s_Slot.m_StackCount = 0;
 
         const auto s_Target = reinterpret_cast<void*>(p_Function);
         if (MH_CreateHook(s_Target, g_Detours[i], reinterpret_cast<void**>(&s_Slot.m_Original)) != MH_OK) {
@@ -169,12 +199,16 @@ std::vector<std::string> Probe::Report() {
             s_Seen.m_Value = 0;
         }
 
-        for (auto& s_Seen : s_Slot.m_Callers) {
-            if (const auto s_Hits = s_Seen.m_Hits.exchange(0)) {
-                s_Lines.push_back("  from " + Caller(s_Seen.m_Value) + " x" + std::to_string(s_Hits));
+        const int s_Stacks = s_Slot.m_StackCount < c_MaxSeen ? s_Slot.m_StackCount.load() : c_MaxSeen;
+        for (int i = 0; i < s_Stacks; ++i) {
+            const auto& s_Stack = s_Slot.m_Stacks[i];
+            std::string s_Line = "  x" + std::to_string(s_Stack.m_Hits.load()) + " from";
+            for (int j = 0; j < s_Stack.m_Count; ++j) {
+                s_Line += " " + Caller(reinterpret_cast<uintptr_t>(s_Stack.m_Frames[j]));
             }
-            s_Seen.m_Value = 0;
+            s_Lines.push_back(std::move(s_Line));
         }
+        s_Slot.m_StackCount = 0;
     }
 
     if (s_Lines.empty()) {
