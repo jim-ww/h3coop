@@ -7,3 +7,4 @@
 0x140d21870	function	h3coop::RequiredMatchResources	Lists resources a match's contract needs into TArray<ZString>* out. Empty list makes a joining game leave.
 0x140115750	function	h3coop::CreatePlayerGhostReplicas	Creates a ZPlayerCharacterGhostReplica for each player owned by this machine (sends that player's character state).
 0x1402e5770	function	h3coop::HitmanUpdate	Per-frame Hitman update: asks the current movement mode at ZHitman5+0xAA0 (vcall +0x58) for the new transform and applies it.
+0x1402f6e60	function	h3coop::ChangeMovement	Switches a Hitman's movement mode: (ZHitman5*, index into the modes at +0xAA8, ?, bool). The current mode is at +0xAA0.

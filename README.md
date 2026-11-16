@@ -60,29 +60,40 @@ LAN/WireGuard (`steam_settings/custom_broadcasts.txt`), Peacock is the server.
 
 Works:
 - sniper co-op (The Last Yardbird) through a whole level, on two PCs
-- the co-op Final Test loads for both players; single player on that
-  contract plays as normal Hitman (free movement, disguises, items)
-- NPC state reaches the client
-
-- both players registered with their characters; the host sees the
-  client's Hitman next to its own
+- the co-op Final Test: both players load in, each sees both Hitmen, both
+  walk, aim and shoot, the host's NPCs react to both and reach the client
+- the client walks in sync with the host (its Hitman is switched out of the
+  spawn cover it never left; see `docs/replication.md`)
 
 Open:
-- the client cannot move: the host runs its Hitman without flag bit
-  0x10000000 and keeps pulling it back
-- host crashes in movement code for the same reason (guarded for now)
+- items a client drops or picks up only change on one side (items are
+  host-owned; the client's own inventory changes are not applied)
+- the host crashes in movement code with two Hitmen; two checks are guarded
+- the client has crashed a few times without a logged cause; every
+  exception is logged now
+- some lag in client movement (possibly just performance)
 
 ## Next
 
-1. Apply the runtime type registry (`re/runtime-types.sh`) once a game runs.
-2. Player 2's Hitman on the host: the host runs it but it lacks flag bit
-   0x10000000, so movement and agility code get an empty entity and the
-   client is pulled back. Test setting the bit live, then fix properly.
-3. Host crashes (overlap and agility checks are guarded, causes as in 2).
-4. Sync audit: movement both ways, NPC reactions to both players, kills,
-   bodies, items, doors, disguises, alarms, objectives, mission end.
-5. Remove the contract shortcuts (Austria location, sniper rifles and
+1. Sync audit with `docs/replication.md` as the map: for each mechanic, find
+   which replica carries it and which machine owns it, then fix what one
+   side does not see:
+   - items: drop, pick up, throw, inventory
+   - NPC reactions to the client (sight, sounds, disguise), alarms
+   - knockouts, kills, bodies (drag, dump), disguises taken by the client
+   - doors and other interactions, objectives, mission end
+2. The cause of the spawn cover, so the switch is not needed.
+3. The host crash in movement code (overlap and agility checks).
+4. Remove the contract shortcuts (Austria location, sniper rifles and
    scoring), proper characters and loadouts.
-6. Automated test start: one command launches both games and the probe
+5. Automated test start: one command launches both games and the probe
    hosts, joins, picks characters and starts.
-7. More maps.
+6. More maps.
+
+## Tools for the work
+
+- `zhm/cmd.sh 1|2 "..."` talks to a running game: memory, classes,
+  players, movement modes, transform traces (see `Commands.h`). Avoid
+  `watch` on the second game: it has crashed it.
+- `re/query.sh` answers questions from the Ghidra project; new findings go
+  into `re/findings.tsv` and `re/annotate.sh`.

@@ -49,12 +49,19 @@ camera.
 through `ZSpatialEntity` (`0x140f40750` → `0x140f419f0` →
 `ZSpatialEntity::UpdateCachedWorldMat`).
 
-## Plan for movement
+## Movement
 
-Make the host the owner of every player's character state, since it already
-simulates them: the host sends the state of the client's Hitman (the ghost
-replicas, hero state, animation) and the client applies it to its own Hitman
-instead of sending its frozen copy. Input and camera stay owned by each
-player. With that, actions that come from input (dropping an item, knocking
-someone out) happen on the host and reach the client through host-owned
-replicas.
+Every machine simulates every Hitman from that player's input: the client
+runs the host's Hitman from the host's replicated input, the host runs the
+client's from the client's. The host also replicates each Hitman's
+`m_mTransform` (`ZEntityPropertyReplica`, applied through
+`ZInterpolatedProperty`), which blends toward the host's position.
+
+A joining player's Hitman starts in `ZHM5MovementCover` (its spawn by a
+car) and on its own machine never switches to `ZHM5MovementLocomotion`,
+so local input cannot move it and its local update overwrites the host's
+position every frame. The host's copy of it does switch. CoopCore switches
+it for the first seconds after spawn through the game's own
+`ChangeMovement` (`0x1402f6e60`, `(ZHitman5*, index, ?, bool)`; movement
+modes at `ZHitman5+0xAA8`, current one at `+0xAA0`); after that it walks
+and stays in sync. Why it never leaves cover on its own is still open.
