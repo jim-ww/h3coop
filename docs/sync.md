@@ -18,9 +18,10 @@ Legend: ok, broken, ? (not tested yet).
 | kill by shooting | ok | |
 | "mission points" (watch/listen spots) | probably ok | |
 | holding the rifle | broken | hands or stance look wrong |
-| pick up items | broken | the host's copy of the client picks it up; the client does not |
+| pick up items | ? | prompts work again; sync not retested |
 | drop items | broken | dropped on the client, never appears on the host |
-| interact (doors, objects) | broken | |
+| interact (doors, objects) | ? | prompts work again for both players (occlusion fix); doors not retested |
+| hide in containers | ok | only the player who uses it hides; the other player still sees a "get out" prompt that does nothing |
 | disguise | broken | |
 | melee: subdue, kill | broken | |
 | drag, dump bodies | ? | |
@@ -45,6 +46,10 @@ Legend: ok, broken, ? (not tested yet).
 
 Grouped so one fix may clear several rows. These are guesses to check, not
 findings.
+
+Fixed so far: world action prompts (the action manager's occlusion pass ran
+once per Hitman), and actions a remote player triggers acting on the local
+Hitman (closet hide pin; `Actions.cpp`).
 
 1. The client's own Hitman is not set up as a fully local player. It also
    never left its spawn cover by itself (README, Next 2). Candidates: item
