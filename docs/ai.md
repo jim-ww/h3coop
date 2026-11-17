@@ -43,6 +43,13 @@ NPC's perception of the hero (`0x1404201A0`, then `0x1404228B0`) for 75 to
 So the whole AI has one "Hitman": one sensor, one hero state, and per NPC one
 set of perception results about it.
 
+Frame order (`ZActorManager::FrameUpdate_maybe`, `0x14016FCC0`):
+visibility sensor (`0x14042CBB0`), hitman sensor, sound sensor, dead body
+sensor (`0x1404169B0`), social sensor (`+0x10728`, finds the local player
+itself), danger sensor (`+0x10730`), then passes over actors by type.
+Behaviour runs after the sensors: the situation manager
+(`ZActorManager+0x10810`) and each actor's own update.
+
 ## What an NPC remembers
 
 The per-NPC perception (`0x1404201A0`) writes one "knowledge of the Hitman"
