@@ -268,6 +268,13 @@ namespace {
     }
 }
 
+void Actions::RunAsPlayer(int p_Slot, void (*p_Call)(void*), void* p_Context) {
+    RunAs(p_Slot, [&] {
+        p_Call(p_Context);
+        return 0;
+    });
+}
+
 void Actions::CountGuidCallers(bool p_On) {
     std::lock_guard s_Lock(g_CallersMutex);
     if (p_On) {

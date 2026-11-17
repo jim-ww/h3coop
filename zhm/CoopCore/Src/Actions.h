@@ -11,6 +11,11 @@ namespace Actions {
     // Actions.cpp).
     void Install();
 
+    // Runs p_Call with another player as "the local player" (every
+    // RakPeer GetMyGUID returns their GUID meanwhile). Runs nothing for the
+    // local player's own slot.
+    void RunAsPlayer(int p_Slot, void (*p_Call)(void*), void* p_Context);
+
     // Debugging: counts the callers of RakPeer's GetMyGUID (every "local
     // player" lookup) by return address, most frequent first.
     void CountGuidCallers(bool p_On);

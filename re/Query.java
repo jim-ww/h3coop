@@ -62,6 +62,35 @@ public class Query extends GhidraScript {
                     out.println(results.decompileCompleted() ? results.getDecompiledFunction().getC() : "// " + results.getErrorMessage());
                 }
             }
+            case "callswith" -> {
+                // Calls to args[1] whose second argument (EDX) is set to the
+                // constant args[2] within the eight instructions before.
+                long wanted = Long.decode(args[2]);
+                for (Reference reference : getReferencesTo(address(args[1]))) {
+                    if (!reference.getReferenceType().isCall()) {
+                        continue;
+                    }
+                    Instruction instruction = getInstructionAt(reference.getFromAddress());
+                    for (int i = 0; i < 8 && instruction != null; i++) {
+                        instruction = instruction.getPrevious();
+                        if (instruction == null) {
+                            break;
+                        }
+                        String text = instruction.toString();
+                        if (text.startsWith("MOV EDX,") || text.startsWith("MOV RDX,")) {
+                            try {
+                                if (Long.decode(text.substring(text.indexOf(',') + 1)) == wanted) {
+                                    Function function = getFunctionContaining(reference.getFromAddress());
+                                    out.println(reference.getFromAddress() + " in " + (function == null ? "?" : function.getName(true)));
+                                }
+                            }
+                            catch (NumberFormatException e) {
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
             case "containing" -> {
                 for (int i = 1; i < args.length; i++) {
                     Function function = getFunctionContaining(address(args[i]));

@@ -82,6 +82,27 @@ Hitman the local one" (identity checks such as `ZHitman5` vf9/vf10). Running
 an NPC as another player must change the first kind only; identity checks
 have to keep answering the truth.
 
+## Per-player hero state (`Heroes.cpp`, step 1)
+
+The host builds a hitman sensor per other player (`0x14041C7D0`), points it
+at that player's condition set (`0x1404263D0 (sensor, {Hitman ref,
+interface 0x144628EC8})`; the update returns early without one) and every
+frame runs, as that player: the hitman sensor update into their sensor (NPC
+perception and the HUD copy skipped, the NPC batch index restored), then the
+disguise sensor's hero pass (`0x1405ADAC0`, `ZActorManager+0x10738`) with
+their sensor in the actor manager (`+0x10710`, which that pass reads
+directly) and their copy of its hero fields (`+0x30..+0x40`,
+`+0x8C..+0x8E`). That pass is what sets trespassing (condition `0x14`) in the
+hero's condition set. The fields the HUD copy reads go to the player
+(message 4) and the client runs the game's HUD copy with them: its
+`ZAIGameState` now shows its own trespassing and disguise.
+
+The HUD's trespass warning is not that state: `ZTrespassingUIEntity`
+(`0x1401F99D0`) looks for an active trespassing situation (type 7 in the
+situation list `DAT_143154B30`) and checks its hero's condition `0x14` and
+distance. Situations are host-only AI objects for the one hero: the next
+layer.
+
 ## Direction
 
 The AI needs a hero per computation instead of one per machine:

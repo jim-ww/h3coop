@@ -24,7 +24,7 @@ namespace {
 
     constexpr char c_SlotName[] = "H3COOP_CORE";
     constexpr uint32_t c_Magic = 0x31433348; // "H3C1"
-    constexpr size_t c_MaxPayload = 200;
+    constexpr size_t c_MaxPayload = 1000;
     constexpr uint8_t c_HighPriority = 1, c_ReliableOrdered = 3;
 
     // RakNet::BitStream with its stack buffer.
@@ -141,13 +141,16 @@ bool Net::Send(uint8_t p_Type, const void* p_Payload, size_t p_Size) {
         return false;
     }
 
+    uint8_t s_Buffer[5 + c_MaxPayload];
+    memcpy(s_Buffer, &c_Magic, sizeof(c_Magic));
+    s_Buffer[4] = p_Type;
+    memcpy(s_Buffer + 5, p_Payload, p_Size);
+
+    // The data stays ours (m_CopyData false: the stream never frees it).
     BitStream s_Stream {};
-    s_Stream.m_BitsAllocated = sizeof(s_Stream.m_Stack) * 8;
-    s_Stream.m_Data = s_Stream.m_Stack;
-    s_Stream.m_CopyData = true;
-    memcpy(s_Stream.m_Stack, &c_Magic, sizeof(c_Magic));
-    s_Stream.m_Stack[4] = p_Type;
-    memcpy(s_Stream.m_Stack + 5, p_Payload, p_Size);
+    s_Stream.m_BitsAllocated = sizeof(s_Buffer) * 8;
+    s_Stream.m_Data = s_Buffer;
+    s_Stream.m_CopyData = false;
     s_Stream.m_BitsUsed = static_cast<uint32_t>((5 + p_Size) * 8);
 
     AddressOrGuid s_Target {};

@@ -7,6 +7,7 @@
 #include "HitmanUpdate.h"
 #include "Doors.h"
 #include "Focus.h"
+#include "Heroes.h"
 #include "Items.h"
 #include "Net.h"
 #include "LobbyJoin.h"
@@ -87,6 +88,7 @@ COOP_EXPORT void CoopCore_Load(const CoopHost* p_Host) {
     Items::Install();
     Doors::Install();
     Focus::Install();
+    Heroes::Install();
 
     Log("[CoopProbe] core loaded");
 }
@@ -119,6 +121,7 @@ COOP_EXPORT void CoopCore_Frame(float p_Seconds) {
     Net::Update();
     Items::Update();
     Doors::Update();
+    Heroes::Update();
 
     // The players overview, logged when it changes, checked every 2 s.
     g_SincePlayersLog += p_Seconds;
