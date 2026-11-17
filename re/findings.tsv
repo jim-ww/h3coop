@@ -56,7 +56,7 @@
 0x1401b2730	function	ActionManager_ScheduleRaycasts
 0x140f42170	function	ZSpatialEntity_GetWorldMatrix	(spatial, out matrix); translation at +0x30.
 0x143194fd0	data	g_NetworkComponent	ZNetworkComponent*: +0x11 role (1 host, 2 client), +0x13 in session, +0x18 RPC4 plugin.
-0x143195250	data	g_NetFeatureMask	128-bit mask set by the active game mode entity. Bit 42: clients skip ZSubaction::Activate. Bit 44: the host broadcasts 0x2C for every subaction.
+0x143195250	data	g_NetFeatureMask	128-bit set of enabled network systems, indexed by ENetworkSystemID (message ids are the same numbers); installed by the active game mode. 42 SUBACTION_EXECUTE_REQUEST: clients request instead of activating. 44 SUBACTION_EXECUTE_SIGNAL_RESOLVE: the host broadcasts every executed subaction.
 0x143195010	data	g_NetMessageNames	72 message name entries.
 0x142fec660	data	g_ActionManager	ZHM5ActionManager*: actions TArray at +8; pending raycasts count +0x108.
 0x1430ce380	data	g_LocalPromptList_maybe	Prompts shown to the local player.
@@ -64,3 +64,8 @@
 0x1446283e8	data	TypeID_IItem_maybe	QueryInterface type used for the item half of {ZEntityRef, IItem} pairs.
 0x1446310d0	data	TypeID_ZCharacterSubcontrollerInventory
 0x14462a478	data	TypeID_ZSubaction_maybe
+0x14033d570	function	IsNetworkSystemEnabled_maybe	Tests bit ENetworkSystemID of g_NetFeatureMask (1 << id).
+0x140ffb290	function	IsNetworkSystemEnabled2_maybe	Tests bit ENetworkSystemID of g_NetFeatureMask (1 << id).
+0x140114670	function	ZGameModeSniper::ActivateNetSystems	vf5: saves g_NetFeatureMask and installs the mode's own (entity +0x30/+0x38, from its template).
+0x1401146b0	function	ZGameModeSniper::RestoreNetSystems_maybe	vf6: restores the saved g_NetFeatureMask.
+0x14101a730	function	ZPinSignalSyncVector3::pin_Signal	Level-placed pin sync: sends message 0x16 (PIN_SIGNAL_RPC) when that system is enabled.

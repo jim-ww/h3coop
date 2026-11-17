@@ -37,6 +37,28 @@ camera.
 - Items a client drops do not appear on the host: items are host-owned, so a
   client's change to its own copy is never sent.
 
+## Network systems
+
+`g_NetFeatureMask` (`0x143195250`, 128 bits) is the set of enabled network
+systems, indexed by `ENetworkSystemID` (SDK `Enums.h`); message ids are the
+same numbers (`0x2A` = 42 = `NSID_INTERACTION_SUBACTION_EXECUTE_REQUEST`). The
+active game mode installs its own set when it activates
+(`ZGameModeSniper` vf5 `0x140114670`, from its entity's `+0x30/+0x38`, which
+come from its template) and restores the old one after. Systems 16 to 47 are
+the synchronous multiplayer ones; the sniper mode leaves some of them off.
+About 40 functions check single bits; the ones we know:
+
+| Id | System | Effect |
+| --- | --- | --- |
+| 22 | `PIN_SIGNAL_RPC` | level-placed `ZPinSignalSync*` entities forward their pin (message `0x16`) |
+| 42 | `INTERACTION_SUBACTION_EXECUTE_REQUEST` | clients request actions instead of activating subactions (`ZSubaction::Activate` returns early) |
+| 43 | `INTERACTION_SUBACTION_EXECUTE_RESOLVE` | the host answers requests (`0x2B`) |
+| 44 | `INTERACTION_SUBACTION_EXECUTE_SIGNAL_RESOLVE` | the host broadcasts each executed subaction (`0x2C`: player id, subaction entity path); clients execute it for that player (`0x14035f350` → `ZSubaction::Execute`) |
+
+Doors (`ZHM5SingleDoor2`) have no network code: they open through their door
+action's subaction, so on clients they only open if 44 is on. Next step: read
+the sniper mode's set live and turn on 44 (and others) from CoopCore.
+
 ## Hitman update
 
 `0x1402e5770` updates a Hitman each frame. It asks the current movement mode
