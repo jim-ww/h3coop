@@ -7,14 +7,17 @@
 #include "Net.h"
 #include "Players.h"
 
+#include <Glacier/ZActor.h>
 #include <Glacier/ZEntity.h>
 #include <Glacier/ZSpatialEntity.h>
 
+#include <Globals.h>
 #include <MinHook.h>
 #include <Windows.h>
 
 #include <atomic>
 #include <cstdio>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <map>
@@ -623,6 +626,125 @@ void Heroes::Update() {
         Logger::Warn("[CoopProbe] copying the hero state to the HUD faulted");
     }
     ++g_Copied;
+}
+
+namespace {
+    // Actors as the SDK lists them: name, interface pointer, position.
+    struct ActorInfo {
+        std::string m_Name;
+        uintptr_t m_Interface;
+        float m_Position[3];
+    };
+
+    bool ReadActor(const TEntityRef<ZActor>& p_Ref, ActorInfo& p_Out) {
+        __try {
+            p_Out.m_Interface = reinterpret_cast<uintptr_t>(p_Ref.m_pInterfaceRef);
+            const auto* s_Spatial = p_Ref.m_entityRef.QueryInterface<ZSpatialEntity>();
+            if (!p_Out.m_Interface || !s_Spatial) {
+                return false;
+            }
+            const auto s_Matrix = s_Spatial->GetObjectToWorldMatrix();
+            p_Out.m_Position[0] = s_Matrix.Trans.x;
+            p_Out.m_Position[1] = s_Matrix.Trans.y;
+            p_Out.m_Position[2] = s_Matrix.Trans.z;
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            return false;
+        }
+    }
+}
+
+std::string Heroes::Actors(int p_Slot) {
+    float s_Hero[3] = {};
+    PositionOf(Players::Spatial(p_Slot), s_Hero);
+    std::string s_Out;
+    if (!Globals::ActorManager) {
+        return "no actor manager";
+    }
+    for (const auto& s_Ref : Globals::ActorManager->m_activatedActors) {
+        ActorInfo s_Info {};
+        if (!ReadActor(s_Ref, s_Info)) {
+            continue;
+        }
+        const float s_Dx = s_Info.m_Position[0] - s_Hero[0], s_Dy = s_Info.m_Position[1] - s_Hero[1];
+        const float s_Distance = std::sqrt(s_Dx * s_Dx + s_Dy * s_Dy);
+        if (s_Distance > 15.f) {
+            continue;
+        }
+        int s_Focus = -2;
+        {
+            std::lock_guard s_Lock(g_FocusMutex);
+            const auto s_Found = g_Focus.find(s_Info.m_Interface);
+            if (s_Found != g_Focus.end()) {
+                s_Focus = s_Found->second;
+            }
+        }
+        char s_Text[400];
+        int s_Length = snprintf(s_Text, sizeof(s_Text), "%llx %.1fm focus %d record:", static_cast<unsigned long long>(s_Info.m_Interface), s_Distance,
+                                s_Focus);
+        const uintptr_t s_Knowledge = s_Info.m_Interface + 0x2E8;
+        uintptr_t s_Vtable = 0, s_Get = 0, s_Record = 0;
+        uint8_t s_Bytes[0x30] = {};
+        if (Memory::Read(s_Knowledge, s_Vtable) && Memory::Read(s_Vtable + 0xA0, s_Get) &&
+            Memory::Call(s_Get, { s_Knowledge, 0, 0, 0 }, s_Record) && s_Record) {
+            Memory::Read(s_Record + 0x60, s_Bytes, sizeof(s_Bytes));
+        }
+        for (size_t i = 0; i < sizeof(s_Bytes); i += 4) {
+            uint32_t s_Raw;
+            memcpy(&s_Raw, s_Bytes + i, 4);
+            s_Length += snprintf(s_Text + s_Length, sizeof(s_Text) - s_Length, " %08x", s_Raw);
+        }
+        s_Out += s_Text;
+        s_Out += "\n";
+    }
+    return s_Out.empty() ? "no actor within 15 m" : s_Out;
+}
+
+std::string Heroes::NearestNpc(int p_Slot) {
+    float s_Hero[3];
+    if (!PositionOf(Players::Spatial(p_Slot), s_Hero)) {
+        return "no player";
+    }
+    uintptr_t s_Best = 0;
+    float s_BestDistance = 1e30f;
+    int s_Focus = -1;
+    {
+        std::lock_guard s_Lock(g_FocusMutex);
+        for (const auto& [s_Actor, s_Slot] : g_Focus) {
+            float s_Npc[3];
+            if (!PositionOf(ActorSpatial(s_Actor), s_Npc)) {
+                continue;
+            }
+            const float s_Dx = s_Npc[0] - s_Hero[0], s_Dy = s_Npc[1] - s_Hero[1], s_Dz = s_Npc[2] - s_Hero[2];
+            const float s_Distance = s_Dx * s_Dx + s_Dy * s_Dy + s_Dz * s_Dz;
+            if (s_Distance < s_BestDistance) {
+                s_BestDistance = s_Distance;
+                s_Best = s_Actor;
+                s_Focus = s_Slot;
+            }
+        }
+    }
+    if (!s_Best) {
+        return "no NPC";
+    }
+
+    const uintptr_t s_Knowledge = s_Best + 0x2E8;
+    uintptr_t s_Vtable = 0, s_Get = 0, s_Record = 0;
+    uint8_t s_Bytes[0x30] = {};
+    if (Memory::Read(s_Knowledge, s_Vtable) && Memory::Read(s_Vtable + 0xA0, s_Get) && Memory::Call(s_Get, { s_Knowledge, 0, 0, 0 }, s_Record) &&
+        s_Record) {
+        Memory::Read(s_Record + 0x60, s_Bytes, sizeof(s_Bytes));
+    }
+    char s_Text[512];
+    int s_Length = snprintf(s_Text, sizeof(s_Text), "npc %llx at %.1fm focus %d record %llx +0x60:", static_cast<unsigned long long>(s_Best),
+                            std::sqrt(s_BestDistance), s_Focus, static_cast<unsigned long long>(s_Record));
+    for (size_t i = 0; i < sizeof(s_Bytes); i += 4) {
+        float s_Float;
+        memcpy(&s_Float, s_Bytes + i, 4);
+        s_Length += snprintf(s_Text + s_Length, sizeof(s_Text) - s_Length, " %g", s_Float);
+    }
+    return s_Text;
 }
 
 std::string Heroes::Describe() {

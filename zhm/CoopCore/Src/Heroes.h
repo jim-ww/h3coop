@@ -14,4 +14,11 @@ namespace Heroes {
 
     // Debugging: counters and each player's trespassing flag.
     std::string Describe();
+
+    // Debugging: the NPC nearest a player, its focus and knowledge record.
+    std::string NearestNpc(int p_Slot);
+
+    // Debugging: activated actors within 15 m of a player, their focus and
+    // attention.
+    std::string Actors(int p_Slot);
 }

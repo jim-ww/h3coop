@@ -188,6 +188,16 @@ system holds a hero per situation; what creates them picks the local player.
 Knowledge record: `actor+0x2E8` is an embedded object (vtable first), not a
 pointer; vf `0xA0` on it gives the record (attention +0x64).
 
+Live (client trespassing 0.9 m in front of a guard, host far away): the
+guard is focused on the client, sight checks use the client's perceptible
+id, the guard's record changes (+0x78 = 0.029, time at +0x80) but attention
+(+0x64) stays 0 and no situation appears. Something in the attention score
+still comes from the host side. Next: the inputs of the attention build-up in
+`0x1404201A0` (the `local_158` source and the +0x74/+0x78 accumulation).
+CoopCore commands: `nearactors <slot>` (SDK actor list near a player: focus,
+record bytes), `nearnpc`, `heroes` (sight checks redirected). `ActorSpatial`
+(entity ref at actor+8) gives wrong positions: use the SDK `TEntityRef`.
+
 The trespassing situation UI below is a different indicator: `ZTrespassingUIEntity`
 (`0x1401F99D0`) looks for an active trespassing situation (type 7 in the
 situation list `DAT_143154B30`) and checks its hero's condition `0x14` and
