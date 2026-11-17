@@ -5,6 +5,7 @@
 #include "Actions.h"
 #include "GuardedCalls.h"
 #include "HitmanUpdate.h"
+#include "Doors.h"
 #include "Items.h"
 #include "Net.h"
 #include "LobbyJoin.h"
@@ -83,6 +84,7 @@ COOP_EXPORT void CoopCore_Load(const CoopHost* p_Host) {
     HitmanUpdate::Install();
     Actions::Install();
     Items::Install();
+    Doors::Install();
 
     Log("[CoopProbe] core loaded");
 }
@@ -114,6 +116,7 @@ COOP_EXPORT void CoopCore_Frame(float p_Seconds) {
     LeaveSpawnCover(p_Seconds);
     Net::Update();
     Items::Update();
+    Doors::Update();
 
     // The players overview, logged when it changes, checked every 2 s.
     g_SincePlayersLog += p_Seconds;
