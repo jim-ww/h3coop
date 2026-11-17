@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <map>
 #include <mutex>
 #include <tuple>
 #include <vector>
@@ -47,19 +48,28 @@ namespace {
 
     // Trespassing (condition 0x14 in the hero's condition set) and disguise
     // state come from the disguise sensor (ZActorManager+0x10738). Its area
-    // pass (0x1405AE5F0) finds the zones "the local player" is in: +0x40,
-    // +0x44, the in-area flags +0x89..+0x8B and the zone array (pointer
-    // +0x50, count +0x4C). Its hero pass (0x1405ADAC0) turns those into
-    // conditions, reading the hero through the actor manager's hitman sensor
-    // field directly (ZActorManager 0x1430CEEA0, +0x10710), and keeps results
-    // at +0x30, +0x38 and +0x8C..+0x8E. Each player gets their own copy of all
-    // of that, swapped in for their pass.
+    // pass (0x1405AE5F0) rebuilds the hero's keyword set (THashSet at +0x40)
+    // from "the local player" and sets the in-area flags +0x89..+0x8B. Its
+    // hero pass (0x1405ADAC0) turns those into conditions, reading the hero
+    // through the actor manager's hitman sensor field directly (ZActorManager
+    // 0x1430CEEA0, +0x10710), and keeps results at +0x30, +0x38 and
+    // +0x8C..+0x8E. Each player gets their own copy of the flags and results,
+    // swapped in for their pass; the keyword set is rebuilt every pass.
     constexpr uintptr_t c_HitmanSensorFieldRva = 0x30DF5B0;
     constexpr uintptr_t c_DisguiseSensorFieldRva = 0x30DF5D8;
+    // Which zones the hero is in comes from ZDisguiseZoneManager (static at
+    // 0x1430CC520): its update (0x1401E1740) queries the zones' volumes at
+    // "the local player's" position into each zone node's flags (inside now
+    // +0x3C, before +0x3D, +0x38), then fires enter/leave, which add and
+    // remove the zone in the disguise sensor's list (sentinel at +0x20,
+    // count +0x18; empty points to itself). Zone nodes are linked from the
+    // manager's +0x20 until the node whose +0x10 is the manager's +0x30.
+    constexpr uintptr_t c_ZoneManagerRva = 0x30CC520;
+    constexpr uintptr_t c_ZoneUpdateRva = 0x1E1740;
     constexpr uintptr_t c_DisguiseAreaPassRva = 0x5AE5F0;
     constexpr uintptr_t c_DisguiseHeroPassRva = 0x5ADAC0;
-    constexpr std::pair<uint32_t, uint32_t> c_DisguiseRanges[] = { { 0x30, 0x48 }, { 0x89, 0x8F } };
-    constexpr size_t c_DisguiseBytes = (0x48 - 0x30) + (0x8F - 0x89);
+    constexpr std::pair<uint32_t, uint32_t> c_DisguiseRanges[] = { { 0x30, 0x40 }, { 0x89, 0x8F } };
+    constexpr size_t c_DisguiseBytes = (0x40 - 0x30) + (0x8F - 0x89);
     constexpr uintptr_t c_NetworkRva = 0x3194FD0;
     constexpr uint8_t c_HeroMessage = 4;
     constexpr ULONGLONG c_SendIntervalMs = 100;
@@ -83,8 +93,10 @@ namespace {
         uintptr_t m_Words[3];
         bool m_Built;
         uint8_t m_Disguise[c_DisguiseBytes];
-        std::vector<uint8_t> m_Zones;
         bool m_HasDisguise;
+        std::map<uintptr_t, uint32_t> m_ZoneFlags; // zone node, its +0x3C..+0x3F
+        uintptr_t m_ZoneList[3]; // the disguise sensor's +0x18, +0x20, +0x28
+        bool m_HasZoneList;
     };
     Sensor g_Sensors[4] {};
     ULONGLONG g_SentAt = 0;
@@ -132,19 +144,6 @@ namespace {
     }
 
     void SwapDisguise(uintptr_t p_Sensor, Sensor& p_Player) {
-        uint32_t s_ZoneCount = 0;
-        uintptr_t s_Zones = 0;
-        Memory::Read(p_Sensor + 0x4C, s_ZoneCount);
-        Memory::Read(p_Sensor + 0x50, s_Zones);
-        std::vector<uint8_t> s_CurrentZones(s_Zones && s_ZoneCount < 4096 ? s_ZoneCount * 4 : 0);
-        if (!s_CurrentZones.empty()) {
-            Memory::Read(s_Zones, s_CurrentZones.data(), s_CurrentZones.size());
-            if (p_Player.m_HasDisguise && p_Player.m_Zones.size() == s_CurrentZones.size()) {
-                Memory::Write(s_Zones, p_Player.m_Zones.data(), p_Player.m_Zones.size());
-            }
-        }
-        p_Player.m_Zones.swap(s_CurrentZones);
-
         uint8_t s_Current[c_DisguiseBytes];
         size_t s_At = 0;
         for (const auto& [s_Begin, s_End] : c_DisguiseRanges) {
@@ -156,6 +155,36 @@ namespace {
         }
         memcpy(p_Player.m_Disguise, s_Current, sizeof(s_Current));
         p_Player.m_HasDisguise = true;
+    }
+
+    // Swaps the zone state of the hero being computed (the zone nodes' flags
+    // and the disguise sensor's zone list) with the player's own.
+    void SwapZones(uintptr_t p_Disguise, Sensor& p_Player) {
+        const uintptr_t s_Manager = Game() + c_ZoneManagerRva;
+        uintptr_t s_Node = 0;
+        Memory::Read(s_Manager + 0x20, s_Node);
+        std::map<uintptr_t, uint32_t> s_Current;
+        for (int s_Guard = 0; s_Node && s_Node + 0x10 != s_Manager + 0x30 && s_Guard < 4096; ++s_Guard) {
+            uint32_t s_Flags = 0;
+            Memory::Read(s_Node + 0x3C, s_Flags);
+            s_Current[s_Node] = s_Flags;
+            const auto s_Saved = p_Player.m_ZoneFlags.find(s_Node);
+            const uint32_t s_Mine = s_Saved != p_Player.m_ZoneFlags.end() ? s_Saved->second : 0;
+            Memory::Write(s_Node + 0x3C, &s_Mine, sizeof(s_Mine));
+            Memory::Read(s_Node, s_Node);
+        }
+        p_Player.m_ZoneFlags.swap(s_Current);
+
+        uintptr_t s_List[3] = {};
+        Memory::Read(p_Disguise + 0x18, s_List, sizeof(s_List));
+        if (!p_Player.m_HasZoneList) {
+            p_Player.m_ZoneList[0] = 0;
+            p_Player.m_ZoneList[1] = p_Disguise + 0x20;
+            p_Player.m_ZoneList[2] = p_Disguise + 0x20;
+        }
+        Memory::Write(p_Disguise + 0x18, p_Player.m_ZoneList, sizeof(s_List));
+        memcpy(p_Player.m_ZoneList, s_List, sizeof(s_List));
+        p_Player.m_HasZoneList = true;
     }
 
     // One player's hero pass, run as that player: the hitman sensor's
@@ -174,8 +203,11 @@ namespace {
 
         Memory::Write(Game() + c_HitmanSensorFieldRva, &s_Sensor, sizeof(s_Sensor));
         SwapDisguise(s_Disguise, s_Player); // the player's state in, the host's out
+        SwapZones(s_Disguise, s_Player);
+        Memory::Call(Game() + c_ZoneUpdateRva, { Game() + c_ZoneManagerRva, 0, 0, 0 }, s_Result);
         Memory::Call(Game() + c_DisguiseAreaPassRva, { s_Disguise, 0, 0, 0 }, s_Result);
         Memory::Call(Game() + c_DisguiseHeroPassRva, { s_Disguise, 0, 0, 0 }, s_Result);
+        SwapZones(s_Disguise, s_Player);
         SwapDisguise(s_Disguise, s_Player); // the host's back, the player's kept
         Memory::Write(Game() + c_HitmanSensorFieldRva, &s_HostSensor, sizeof(s_HostSensor));
     }
@@ -298,11 +330,10 @@ std::string Heroes::Describe() {
     for (int i = 0; i < 4; ++i) {
         uint8_t s_Trespassing = 0;
         if (g_Sensors[i].m_Built && Memory::Read(g_Sensors[i].m_Words[1] + 0x6C, s_Trespassing)) {
-            const uint8_t* s_Area = g_Sensors[i].m_Disguise + (0x48 - 0x30);
+            const uint8_t* s_Area = g_Sensors[i].m_Disguise + (0x40 - 0x30);
             s_Length += snprintf(s_Text + s_Length, sizeof(s_Text) - s_Length,
-                                 " slot %d conditions %llx trespassing %d in-area %d %d %d zones %zu", i,
-                                 static_cast<unsigned long long>(g_Sensors[i].m_Words[0]), s_Trespassing, s_Area[0], s_Area[1], s_Area[2],
-                                 g_Sensors[i].m_Zones.size() / 4);
+                                 " slot %d conditions %llx trespassing %d in-area %d %d %d ", i,
+                                 static_cast<unsigned long long>(g_Sensors[i].m_Words[0]), s_Trespassing, s_Area[0], s_Area[1], s_Area[2]);
         }
     }
     return s_Text;

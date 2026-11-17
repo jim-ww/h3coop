@@ -110,7 +110,18 @@ volumes; they reference the hero through hero reference entities
 the host's Hitman ever holds area keywords. The client's Hitman holds only
 its base keywords (same four hashes as the host's outside).
 
-Correction after live checks: area membership is not in the hero's keyword
+Which zones the hero is in comes from `ZDisguiseZoneManager` (static,
+`0x1430CC520`): its update (`0x1401E1740`, a frame delegate, finds "the local
+player") queries the zones' volumes at the hero's position into each zone
+node's flags (inside now `+0x3C`, before `+0x3D`), then fires enter/leave
+(`0x1401E1970`), which add and remove the zone in the disguise sensor's list
+(sentinel `+0x20`, count `+0x18`). The zones' rules then only check the
+hero's outfit keywords (`PROF_*`). The per-player pass runs this zone update
+too, with the player's own zone flags and zone list swapped in: the client is
+now computed as trespassing exactly where it stands (verified live with the
+host outside and inside).
+
+Earlier wrong turns, for the record: area membership is not in the hero's keyword
 set (it stays at four keywords inside and out). The disguise sensor's zone
 list (+0x20) holds the enabled `ZDisguiseZoneEntity`s; zones are enabled and
 disabled through their pins (`pin_Enable` `0x1401DFF20`, `pin_Disable`

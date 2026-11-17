@@ -95,3 +95,8 @@
 0x1401f99d0	function	ZTrespassingUIEntity::Update_maybe	HUD trespass warning: needs an active trespassing situation (type 7 in DAT_143154b30) whose hero has condition 0x14.
 0x1403ad800	function	ConditionSet_Has	(set, id): true while condition id is active (timed).
 0x1403ad6b0	function	ConditionSet_Set	(set, id, duration).
+0x1430cc520	data	g_DisguiseZoneManager	ZDisguiseZoneManager: zone nodes from +0x20 (inside now +0x3c, before +0x3d); +0x30 query object (hero position at +0x30).
+0x1401e1740	function	ZDisguiseZoneManager::Update	Queries the zones' volumes at the local player's position, then fires enter/leave (0x1401e1970).
+0x1401e1970	function	ZDisguiseZoneManager::FireEnterLeave	Calls each zone node's enter/leave delegates on change; they add/remove the zone in the disguise sensor's list.
+0x1405ae5f0	function	ZDisguiseSensor::AreaPass	Rebuilds the hero's keyword set (+0x40) and tests the zones in its list (+0x20) against it; sets in-area flags +0x89..+0x8b.
+0x1401e0790	function	ZDisguiseZone::Matches_maybe	(zone, hero keyword set, out): the zone's rules against the hero's outfit keywords.
