@@ -40,7 +40,7 @@ public class Query extends GhidraScript {
 
     private void answer(String[] args) throws Exception {
         if (args.length < 1) {
-            out.println("usage: decompile|xrefs|symbols|functions|disasm|field ...");
+            out.println("usage: decompile|containing|xrefs|symbols|functions|disasm|field ...");
             return;
         }
 
@@ -60,6 +60,12 @@ public class Query extends GhidraScript {
                     DecompileResults results = decompiler.decompileFunction(function, 120, monitor);
                     out.println("// " + function.getName() + " @ " + function.getEntryPoint());
                     out.println(results.decompileCompleted() ? results.getDecompiledFunction().getC() : "// " + results.getErrorMessage());
+                }
+            }
+            case "containing" -> {
+                for (int i = 1; i < args.length; i++) {
+                    Function function = getFunctionContaining(address(args[i]));
+                    out.println(args[i] + " " + (function == null ? "?" : function.getName(true) + " @ " + function.getEntryPoint()));
                 }
             }
             case "xrefs" -> {

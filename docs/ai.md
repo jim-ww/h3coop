@@ -60,6 +60,28 @@ clears the NPC's knowledge conditions by id (`0x14017D440` set,
 hero state `+0x480`). Behaviour reasons from those. So NPC memory is about
 "the" Hitman: one record per NPC, not one per hero.
 
+## Who asks for the local player, live
+
+`guidcallers on|off` (CoopCore command) counts calls to RakPeer's
+`GetMyGUID` by caller (calls from the helpers `0x140D43B30`,
+`0x140D43CA0` count for the helper's caller). Host, 5 seconds, Final Test:
+
+| calls | function | what |
+| --- | --- | --- |
+| 9657 | `ZHitman5` vf10 | a Hitman asking whether it is the local one |
+| 8613 | `0x140159930` | ? |
+| 7743 | `ZHitman5` vf9 | a Hitman asking whether it is the local one |
+| 5742 | hitman sensor perception, `0x1400DD740` | per-NPC perception of the hero |
+| 3741 | `0x1400BB590` | ? |
+| 3045 | `0x140509A10` | ? |
+| 2871 | `0x1404244B0` | ? |
+| ~174 each | input gates (`ZInputCan*`), HUD data, audio listener, doors | this machine's player: right as is |
+
+Two kinds of lookup: "who is the hero" (the AI, situations) and "is this
+Hitman the local one" (identity checks such as `ZHitman5` vf9/vf10). Running
+an NPC as another player must change the first kind only; identity checks
+have to keep answering the truth.
+
 ## Direction
 
 The AI needs a hero per computation instead of one per machine:

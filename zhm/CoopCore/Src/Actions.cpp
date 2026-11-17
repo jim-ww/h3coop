@@ -7,7 +7,12 @@
 #include <MinHook.h>
 #include <Windows.h>
 
+#include <algorithm>
+#include <atomic>
 #include <cstdint>
+#include <intrin.h>
+#include <map>
+#include <mutex>
 #include <cstring>
 #include <tuple>
 
@@ -233,8 +238,27 @@ namespace {
         RunAsPinActor(g_ClosetLeave, p_Closet, p_Data);
     }
 
+    // Debugging: who asks for "the local player", by return address.
+    std::atomic<bool> g_CountCallers { false };
+    std::mutex g_CallersMutex;
+    std::map<uintptr_t, int> g_Callers;
+
     Guid* __fastcall OnMyGuid(void* p_Peer, Guid* p_Out) {
         Guid* s_Result = g_MyGuid(p_Peer, p_Out);
+
+        if (g_CountCallers) {
+            // Calls from the local player helpers (0x140D43B30,
+            // 0x140D43CA0) count for whoever called the helper.
+            void* s_Frames[2] = {};
+            RtlCaptureStackBackTrace(1, 2, s_Frames, nullptr);
+            const uintptr_t s_Game = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+            uintptr_t s_Caller = reinterpret_cast<uintptr_t>(_ReturnAddress());
+            if (s_Caller - s_Game >= 0xD43B30 && s_Caller - s_Game < 0xD43E00 && s_Frames[1]) {
+                s_Caller = reinterpret_cast<uintptr_t>(s_Frames[1]);
+            }
+            std::lock_guard s_Lock(g_CallersMutex);
+            ++g_Callers[s_Caller];
+        }
 
         if (t_Acting && s_Result) {
             s_Result->m_Value = t_ActingGuid;
@@ -242,6 +266,21 @@ namespace {
 
         return s_Result;
     }
+}
+
+void Actions::CountGuidCallers(bool p_On) {
+    std::lock_guard s_Lock(g_CallersMutex);
+    if (p_On) {
+        g_Callers.clear();
+    }
+    g_CountCallers = p_On;
+}
+
+std::vector<std::pair<uintptr_t, int>> Actions::GuidCallers() {
+    std::lock_guard s_Lock(g_CallersMutex);
+    std::vector<std::pair<uintptr_t, int>> s_Callers(g_Callers.begin(), g_Callers.end());
+    std::sort(s_Callers.begin(), s_Callers.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    return s_Callers;
 }
 
 void Actions::Install() {

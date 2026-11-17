@@ -84,3 +84,4 @@
 0x14016fcc0	function	ZActorManager::FrameUpdate_maybe	Calls the hitman sensor update; looks up the local player.
 0x140423b70	function	ZGameStatsManager::CopyHeroState_maybe	Copies the hero state into the HUD game state (ZAIGameState at 0x1430cc0a8): trespassing from +0x6c, etc.
 0x1430cc060	data	g_GameStatsManager	ZGameStatsManager; ZAIGameState at +0x48 (trespassing bit 0 of +0xc1).
+0x140d43ca0	function	PlayerRegistry_GetLocalHitman_maybe	Local player helper used by the hitman perception and others (registry GUID loop).
