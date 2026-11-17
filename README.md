@@ -64,28 +64,40 @@ Works:
   walk, aim and shoot, the host's NPCs react to both and reach the client
 - the client walks in sync with the host (its Hitman is switched out of the
   spawn cover it never left; see `docs/replication.md`)
+- doors open, close and swing the same way on both (host-authoritative,
+  `Doors.cpp`)
+- the client's restricted-area status is computed by the host for the
+  client's position and shown on its HUD (`Heroes.cpp`, `docs/ai.md`)
+- each game only reads keyboard and mouse while its window is in front
+  (two games on one PC no longer both act on every key)
 
 Open:
 - items: drops and pickups half work (see `docs/sync.md` and
   `docs/replication.md`, Items); work in progress
-- doors: opened doors stay drawn closed on the client; lock state does not
-  sync
-- the client cannot fight in melee or disguise; NPCs do not see the client
-  (not retested since the action fixes)
+- doors: lock state does not sync
+- the AI has one hero (the local player) throughout: NPC sight, perception,
+  situations and behaviour. Multi-hero work is in progress (`docs/ai.md`,
+  Status): guards do not react to the client yet
+- the client cannot fight in melee or disguise (not retested)
+- the menu UI sometimes crashes on mission entry after the planning data
+  substitution (cause not found)
 - the host crashes in movement code with two Hitmen; two checks are guarded
 
 ## Next
 
-1. Sync: `docs/sync.md` lists what works and what is broken for the
+1. Multi-hero AI (`docs/ai.md`, Status): NPC focus from situations, the
+   "sees the Hitman" writer, then NPC behaviour per player
+2. Sync: `docs/sync.md` lists what works and what is broken for the
    client, the likely causes and the order to fix them
-   (`docs/replication.md` is the map of who owns what)
-2. The cause of the spawn cover, so the switch is not needed.
-3. The host crash in movement code (overlap and agility checks).
-4. Remove the contract shortcuts (Austria location, sniper rifles and
+   (`docs/replication.md` is the map of who owns what); items model in
+   `docs/items.md`
+3. The cause of the spawn cover, so the switch is not needed.
+4. The host crash in movement code (overlap and agility checks).
+5. Remove the contract shortcuts (Austria location, sniper rifles and
    scoring), proper characters and loadouts.
-5. Automated test start: one command launches both games and the probe
+6. Automated test start: one command launches both games and the probe
    hosts, joins, picks characters and starts.
-6. More maps.
+7. More maps.
 
 ## Tools for the work
 

@@ -3,6 +3,49 @@
 HITMAN3.exe 3.290.1. Why NPCs and the client's HUD ignore the client, and
 what a proper fix has to change.
 
+## Status (2026-11-17)
+
+Working (`Heroes.cpp`, host computes, client displays):
+
+- per-player hero state: the host runs the hitman sensor's gathering, the
+  disguise zone manager, the disguise sensor's area and hero passes again for
+  every other player, as that player (`Actions::RunAsPlayer`), with their own
+  sensor, zone flags, zone list and disguise fields swapped in
+- the client's trespassing is computed where the client stands, and its HUD
+  shows it (hero conditions sent to the client and set in its own hero's
+  condition set)
+- per-level reset: all per-player state is dropped when the level's hitman
+  sensor changes (it crashed after level restarts before)
+
+In progress:
+
+- NPC focus: each NPC perceives one player (`ChooseFocus`, `PerceiveFor`).
+  The rule "keep focus while the NPC has attention" is wrong: attention does
+  not say whom it is about (a guard in a stand-off with the host stayed
+  focused on the client, and the client got suspicion marks it should not).
+  Next: take the focus from the NPC's situation / target (situations carry
+  their hero entity at +0x20, e.g. `AIST_StandOff`).
+- NPC sight: the visibility result step's hero comparison is patched to use
+  the NPC's focus player's perceptible id (`0x14042E55E` stub), but guards
+  still do not react to the client: the knowledge record's "sees the Hitman"
+  input is not set for the client. Next: watch the guard's `ZKnowledge`
+  (`*(actor+0x508)`) while it reacts to the host to find that writer.
+- `ActorSpatial` (entity ref at actor+8) gives wrong positions; use the SDK
+  `TEntityRef<ZActor>` from `ZActorManager::m_activatedActors` instead.
+
+Not started: NPC behaviour and situations per player (step 3), other
+reactions to the client (melee, disguise, bodies), two players near one NPC.
+
+Known: the menu UI crash on mission entry (`0x14955EC`, JSONTemplate data
+map) still happens now and then, right after CoopProbe substitutes planning
+data built from a destroyed object; the real cause (why co-op planning data
+is freed early) is not found yet.
+
+Debug commands (CoopCore, `zhm/cmd.sh`): `heroes`, `nearactors <slot>`,
+`nearnpc`, `situations`, `zones`, `herokeywords`, `keywords <slot>`,
+`areas <slot>`, `volumes`, `herorefs`, `perceptibles`, `netsystems`,
+`guidcallers on|off`, `doors`, `door <addr>`, `items`.
+
 ## Facts
 
 - The AI update (`0x14041C980`, from the game loop) runs only on the host
