@@ -210,13 +210,12 @@ object +0x8 and its IItem +0x20 (`ZHM5ItemWeapon`).
 
 ### Work in progress (uncommitted in `Items.cpp`)
 
-- destroy sync: the host announces items it destroys (message 2: key and the
-  IItemBase offset; hook on the SDK's `ZWorldInventory_DestroyItem`),
-  clients destroy their copy if they have it lying in the world. Untested:
-  the host's own re-pickup does not destroy anything (it picks up the same
-  object)
-- equip on attach: after the item replica attaches an item to a remote
-  player's copy, call the equip above. The block sits before the helpers it
-  uses (`Game`, `Inventory`) and does not compile yet: move it below
-  `ReplayDrop`'s helpers (before `IsHost`).
-- debug logging (`items:` lines) to remove once items work
+Still uncommitted (jj working copy): `Items.cpp`/`Items.h` (item registry,
+replay by key, destroy sync, client-side detach after drops, the `items`,
+`drop`, `detach` debug commands) and `Commands.cpp` (all newer debug
+commands; it includes `Items.h`, so it is committed together with the item
+work). Several earlier item tests were misread because both games on one PC
+read every key (fixed since, `Focus.cpp`), so the item tests need redoing.
+The item model and the plan (host owns every item change) are in
+`docs/items.md`; items wait for the multi-hero AI, since pickups and drops
+involve NPCs (illegal items, witnesses).
