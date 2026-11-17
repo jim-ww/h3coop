@@ -20,6 +20,9 @@ for one player, not the other" bugs.
   project (`disasm` for code Ghidra has no function for).
   `field 0x192` lists every instruction using that offset, handy to find who
   writes a flag. Each query takes about 20 s.
+- `re/findings.tsv` + `re/annotate.sh`: name what we figure out in the Ghidra
+  project as we go, so later decompiles read better. Plain names are
+  confirmed; `_maybe` marks a half-sure name, with the doubt in the comment.
 - `zhm/build.sh` reloads CoopCore in both games; no restart needed.
 
 ## Steps

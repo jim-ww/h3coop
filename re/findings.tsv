@@ -1,4 +1,5 @@
 # Our findings in HITMAN3.exe 3.290.1, for annotate.sh: address, kind, name, comment.
+# Plain names are confirmed; a _maybe suffix marks a name we are only half sure of (the comment says what is unconfirmed).
 0x1402ed580	function	h3coop::CharacterOverlapCheck	Keeps a moving character apart from up to five others. Faults reading +0x100 when the Hitman's flag entity is empty (host running the other player's Hitman). CoopCore guards it.
 0x14076e110	function	ZMovementAgility::h3coop_AgilityCheck	Vault/climb check reached from ZMovementAgility vtable slot 5. Faults in 0x140c79740 on an empty flag entity. CoopCore guards it.
 0x140c79740	function	h3coop::AgilityTargetFromEntity	Copies an entity ref (rdx) and reads +0x134 of its interface without a null check.
@@ -8,3 +9,58 @@
 0x140115750	function	h3coop::CreatePlayerGhostReplicas	Creates a ZPlayerCharacterGhostReplica for each player owned by this machine (sends that player's character state).
 0x1402e5770	function	h3coop::HitmanUpdate	Per-frame Hitman update: asks the current movement mode at ZHitman5+0xAA0 (vcall +0x58) for the new transform and applies it.
 0x1402f6e60	function	h3coop::ChangeMovement	Switches a Hitman's movement mode: (ZHitman5*, index into the modes at +0xAA8, ?, bool). The current mode is at +0xAA0.
+0x1408c31f0	function	Inventory_DropItems	(hand request {inventory, ?, hand list*}*, TArray<{ZEntityRef, IItem*}>*). Drops items from a character's hand; started by the drop animation event. Only the host's call detaches the item from the holder.
+0x1408c79d0	function	Inventory_OnDropAnimEvent_maybe	Animation event handler that finds the hand entry and calls Inventory_DropItems. Event identity not confirmed.
+0x1408c7e60	function	Inventory_RemoveFromHand	(hand controller, {ZEntityRef, IItem*}*). Takes the item out of the hand and hides it; cannot tell a drop from putting away.
+0x1408ce220	function	Inventory_Equip	([inventory+0x40], {ZEntityRef, IItem*}*, bool rightHand, 0, 0).
+0x1408d0650	function	Inventory_Add	([inventory+0x40], item).
+0x1402ef2d0	function	ZHitman5_PutItemInHand	(hitman, {ZEntityRef, IItem*}*, hand): Inventory_Add then Inventory_Equip.
+0x140f1e1b0	function	EntityManager_GetEntityPath	(ZEntityManager*, out, ZEntityRef*): root id, up to ten child ids, count at +0x58. Replica network ids are its CRC32.
+0x140e1d050	function	ZAttachmentHandler::Attach	(handler, {ZEntityRef, IItem iface}*, slot). Hitman handler: [inventory+0x50]; NPC handler: QueryInterface(holder, 0x144627c50)+0x60.
+0x140e1dc50	function	ZAttachmentHandler::Detach	(handler, {ZEntityRef, IItem iface}*). Notifies the item (iface vf 0x3b8) then clears the slot holding it.
+0x140e1e380	function	ZAttachmentHandler::GetSlotOf_maybe	Returns the slot an item is attached in; used by the item replica to compare with the replicated slot.
+0x14032cd00	function	ZItemReplicator::WriteState	Host: attached bit (+0x38c bit 0), slot (+0x388), holder, two bools, physics-off bit, transform.
+0x14032ce30	function	ZItemReplicator::ReadState	Client: sets holder and transform always, but attaches/detaches only through the holder's ZActor interface, so items held by Hitmen keep a stale attached bit.
+0x14032d260	function	ZItemReplicator::ClientTick_maybe	Per-tick on clients for every item (interpolation assumed).
+0x140748710	function	ZCharacterSubcontrollerInventory::WriteReplica	Writes the repository id of the right-hand item only.
+0x140748830	function	ZCharacterSubcontrollerInventory::ReadReplica	On a hand change: if the id is not in the pending list (inventory[1]+0x30), removes the old hand item and CreateItem(type 2) a new local stand-in.
+0x14075a4b0	function	ZCharacterSubcontrollerAnimator::ReadReplica	Reads AimVertical, AimHorizontal, ReloadSpeedCoef, State_FullBody/RightHand/LeftHand, CharacterBodyType, Sneaking.
+0x140872340	function	AnimatorVariables_Read	Animation variables read by ZCharacterSubcontrollerAnimator::ReadReplica.
+0x14032ac30	function	ZHM5InputReplica::Read	Other players' input; ends by copying it into the local player's input device +0x440 (InputState_Copy). Disabling that copy did not stop the rifle put-down mirroring.
+0x14032adc0	function	InputState_Copy	(dest, src) copy of the replicated input state block.
+0x140d43b30	function	PlayerRegistry_GetLocalPlayerData_maybe	Loops m_PlayerData comparing ZNetPlayer GUID (+0x58) with RakPeer's own; returns the local player's data. Inferred from the loop shape.
+0x1401c5470	function	ZSubaction::Activate	Client: returns early when g_NetFeatureMask bit 42 is set. Host: sends message 0x2C (player id, subaction entity path) when bit 44 is set, then ZSubaction::Execute.
+0x1401c5970	function	ZSubaction::Execute	(subaction, {hitman ZEntityRef, iface}*, ?). Runs the subaction for a player.
+0x14035b5e0	function	ActionNet_RegisterHandlers	Registers messages 0x2A, 0x2B, 0x2C, 0x2D.
+0x14035e760	function	ActionNet_OnRequest	Message 0x2A on the host: performs a client's action request and broadcasts 0x2B.
+0x14035ec60	function	ActionNet_OnPerformed	Message 0x2B on clients.
+0x14035f350	function	ActionNet_OnSubactionExecuted	Message 0x2C on clients: resolves the subaction by entity path and the player by id, then ZSubaction::Execute for that player.
+0x14035f8f0	function	ActionNet_On2D_maybe	Message 0x2D handler; not read yet.
+0x14035f020	function	ActionNet_Request	(?, ZEntityRef* hitman, ?, {?, action}*). Requests an action; clients send 0x2A.
+0x1401c4400	function	Action_Perform	(action, ZEntityRef* hitman, ?).
+0x141007bf0	function	NetworkComponent_RegisterHandler	(network component, message id, delegate*).
+0x141007b20	function	NetworkComponent_Send_maybe	(network component, message id, ZNetOutputStream*); seen sending 0x2C.
+0x14117c070	function	RPC4::RegisterSlot	(rpc4, name, callback, priority, context).
+0x14117c6c0	function	RPC4::Signal	(rpc4, name, BitStream*, priority, reliability, channel, AddressOrGUID*, broadcast, invokeLocal).
+0x1411416c0	function	RakPeer::GetMyGUID	RakPeer vtable slot 50; copies the GUID at RakPeer+0x5e0.
+0x1401b7f90	function	ZHM5SingleDoor2::Open	(door, {opener ZEntityRef, iface}*, bool, bool). Door state at +0x344 (2 and 3: the two open directions).
+0x1401b8540	function	ZHM5SingleDoor2::Close	(door, {ZEntityRef, iface}*).
+0x1401ba320	function	ZHM5SingleDoor2::pin_2dc8ab3f_OpenByLocalPlayer	Opens the door with "the local player" (GUID loop) as the opener.
+0x1404f9090	function	ZClosetEntity::pin_Hide	Sets HideInCloset movement request (+0xC) and the closet ref (+0x58/+0x60) on "the local player".
+0x1404f91e0	function	ZClosetEntity::pin_Leave	Calls HideInCloset_RequestExit on "the local player".
+0x1406ceec0	function	HideInCloset_RequestExit	Sets HideInCloset state (+0x4C) to 4.
+0x1402e5640	function	ActionManager_HitmanScheduleUpdate	Per-Hitman update: places the viewer and starts occlusion raycasts on the one global ZHM5ActionManager.
+0x1402e5670	function	ActionManager_HitmanCollectUpdate	Per-Hitman update: collects occlusion raycasts.
+0x1401b1d80	function	ActionManager_CollectRaycasts
+0x1401b2140	function	ActionManager_OnRaycastResult
+0x1401b2730	function	ActionManager_ScheduleRaycasts
+0x140f42170	function	ZSpatialEntity_GetWorldMatrix	(spatial, out matrix); translation at +0x30.
+0x143194fd0	data	g_NetworkComponent	ZNetworkComponent*: +0x11 role (1 host, 2 client), +0x13 in session, +0x18 RPC4 plugin.
+0x143195250	data	g_NetFeatureMask	128-bit mask set by the active game mode entity. Bit 42: clients skip ZSubaction::Activate. Bit 44: the host broadcasts 0x2C for every subaction.
+0x143195010	data	g_NetMessageNames	72 message name entries.
+0x142fec660	data	g_ActionManager	ZHM5ActionManager*: actions TArray at +8; pending raycasts count +0x108.
+0x1430ce380	data	g_LocalPromptList_maybe	Prompts shown to the local player.
+0x144627c50	data	TypeID_ActorHolder_maybe	QueryInterface type: gives ZActor on NPCs (attachment handler at +0x60); Hitmen do not have it.
+0x1446283e8	data	TypeID_IItem_maybe	QueryInterface type used for the item half of {ZEntityRef, IItem} pairs.
+0x1446310d0	data	TypeID_ZCharacterSubcontrollerInventory
+0x14462a478	data	TypeID_ZSubaction_maybe
