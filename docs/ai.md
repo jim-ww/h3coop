@@ -43,6 +43,16 @@ NPC's perception of the hero (`0x1404201A0`, then `0x1404228B0`) for 75 to
 So the whole AI has one "Hitman": one sensor, one hero state, and per NPC one
 set of perception results about it.
 
+## What an NPC remembers
+
+The per-NPC perception (`0x1404201A0`) writes one "knowledge of the Hitman"
+record per NPC (`actor+0x2E8` vf `0xA0`: attention `+0x64`/`+0x68`,
+perception state `+0x6C`, last values and time `+0x74` to `+0x80`) and sets or
+clears the NPC's knowledge conditions by id (`0x14017D440` set,
+`0x14017D680` clear; ids seen: `0x13`, `0x14`, `0x4E`, `0x50`, the list at
+hero state `+0x480`). Behaviour reasons from those. So NPC memory is about
+"the" Hitman: one record per NPC, not one per hero.
+
 ## Direction
 
 The AI needs a hero per computation instead of one per machine:
@@ -50,13 +60,19 @@ The AI needs a hero per computation instead of one per machine:
 1. Hero data per player: a hero state per player (the game's own
    constructor `0x14041C7D0`), filled by running the hero-gathering steps
    with that player as "the local player" (GetMyGUID returning their GUID).
-2. Per NPC: decide which player the NPC is dealing with, then run its update
-   with that player's hero state in place and that player as the local
-   player.
-3. Per player HUD state: the client's copy of its own hero state goes to the
+2. Per NPC, per hero: keep a copy of the NPC's Hitman record and
+   conditions for each player and run its perception once per player, with
+   that player's hero state and identity in place.
+3. Each NPC deals with its dominant hero (highest attention or threat):
+   that hero's record is the live one, and the NPC's behaviour runs with that
+   player as "the Hitman", so arrests, shooting and following target the
+   right player.
+4. Per player HUD state: the client's copy of its own hero state goes to the
    client (it is host-computed, like everything else in the AI).
 
-To find out before building: what the hero state holds and who else reads
-it; whether NPC memory (suspicion, disguise, sightings) is per hero or for
-"the" hero; how an NPC's update picks targets; which situations keep their
-own hero reference.
+To find out before building: the NPC behaviour update's entry and how
+behaviours find their target (hero state, local player, or an entity
+reference); the full list of knowledge conditions to copy; the situations
+(trespassing, escort, combat, arrest) and whether they keep their own hero
+reference; the other shared sensors (visibility, disguise) that may cache
+the hero.
