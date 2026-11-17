@@ -97,6 +97,22 @@ hero's condition set. The fields the HUD copy reads go to the player
 (message 4) and the client runs the game's HUD copy with them: its
 `ZAIGameState` now shows its own trespassing and disguise.
 
+Trespassing itself comes from the disguise sensor's area pass
+(`0x1405AE5F0`): it builds the hero's keyword set (+0x40; the keywords the
+hero's entity holds in `ZGameKeywordManager`, through the hero's interface
+`0x144628D00` vf `0x130`) and tests every active zone (`ZDisguiseZoneEntity`,
+registered in the sensor's list at +0x20 when enabled) against it
+(`0x1401E0790`: the zone's rules compare keyword ids, no positions). Being in
+an area means holding that area's keyword. Keywords are given to "the hero"
+by level entities (`ZHeroKeywordProxyEntity` and others) driven by area
+volumes; they reference the hero through hero reference entities
+(`ZHeroReferenceSpatial` is on the local player list), so on the host only
+the host's Hitman ever holds area keywords. The client's Hitman holds only
+its base keywords (same four hashes as the host's outside).
+
+So the single hero reaches into level logic: area volumes, keyword grants
+and other hero-referencing entities. That is the next layer to map.
+
 The HUD's trespass warning is not that state: `ZTrespassingUIEntity`
 (`0x1401F99D0`) looks for an active trespassing situation (type 7 in the
 situation list `DAT_143154B30`) and checks its hero's condition `0x14` and

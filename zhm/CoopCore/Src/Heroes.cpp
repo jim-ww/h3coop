@@ -46,15 +46,20 @@ namespace {
     constexpr uintptr_t c_NextActorRva = 0x4639A28;
 
     // Trespassing (condition 0x14 in the hero's condition set) and disguise
-    // state come from the disguise sensor (ZActorManager+0x10738): its hero
-    // pass (0x1405ADAC0) reads the hero through the actor manager's hitman
-    // sensor field directly (ZActorManager 0x1430CEEA0, +0x10710) and keeps
-    // the hero's results at +0x30, +0x38 and +0x8C..+0x8E. Each player gets
-    // their own copy of those, swapped in for their pass.
+    // state come from the disguise sensor (ZActorManager+0x10738). Its area
+    // pass (0x1405AE5F0) finds the zones "the local player" is in: +0x40,
+    // +0x44, the in-area flags +0x89..+0x8B and the zone array (pointer
+    // +0x50, count +0x4C). Its hero pass (0x1405ADAC0) turns those into
+    // conditions, reading the hero through the actor manager's hitman sensor
+    // field directly (ZActorManager 0x1430CEEA0, +0x10710), and keeps results
+    // at +0x30, +0x38 and +0x8C..+0x8E. Each player gets their own copy of all
+    // of that, swapped in for their pass.
     constexpr uintptr_t c_HitmanSensorFieldRva = 0x30DF5B0;
     constexpr uintptr_t c_DisguiseSensorFieldRva = 0x30DF5D8;
+    constexpr uintptr_t c_DisguiseAreaPassRva = 0x5AE5F0;
     constexpr uintptr_t c_DisguiseHeroPassRva = 0x5ADAC0;
-    constexpr std::pair<uint32_t, uint32_t> c_DisguiseRanges[] = { { 0x30, 0x40 }, { 0x8C, 0x8F } };
+    constexpr std::pair<uint32_t, uint32_t> c_DisguiseRanges[] = { { 0x30, 0x48 }, { 0x89, 0x8F } };
+    constexpr size_t c_DisguiseBytes = (0x48 - 0x30) + (0x8F - 0x89);
     constexpr uintptr_t c_NetworkRva = 0x3194FD0;
     constexpr uint8_t c_HeroMessage = 4;
     constexpr ULONGLONG c_SendIntervalMs = 100;
@@ -77,7 +82,8 @@ namespace {
     struct Sensor {
         uintptr_t m_Words[3];
         bool m_Built;
-        uint8_t m_Disguise[0x13];
+        uint8_t m_Disguise[c_DisguiseBytes];
+        std::vector<uint8_t> m_Zones;
         bool m_HasDisguise;
     };
     Sensor g_Sensors[4] {};
@@ -126,7 +132,20 @@ namespace {
     }
 
     void SwapDisguise(uintptr_t p_Sensor, Sensor& p_Player) {
-        uint8_t s_Current[0x13];
+        uint32_t s_ZoneCount = 0;
+        uintptr_t s_Zones = 0;
+        Memory::Read(p_Sensor + 0x4C, s_ZoneCount);
+        Memory::Read(p_Sensor + 0x50, s_Zones);
+        std::vector<uint8_t> s_CurrentZones(s_Zones && s_ZoneCount < 4096 ? s_ZoneCount * 4 : 0);
+        if (!s_CurrentZones.empty()) {
+            Memory::Read(s_Zones, s_CurrentZones.data(), s_CurrentZones.size());
+            if (p_Player.m_HasDisguise && p_Player.m_Zones.size() == s_CurrentZones.size()) {
+                Memory::Write(s_Zones, p_Player.m_Zones.data(), p_Player.m_Zones.size());
+            }
+        }
+        p_Player.m_Zones.swap(s_CurrentZones);
+
+        uint8_t s_Current[c_DisguiseBytes];
         size_t s_At = 0;
         for (const auto& [s_Begin, s_End] : c_DisguiseRanges) {
             Memory::Read(p_Sensor + s_Begin, s_Current + s_At, s_End - s_Begin);
@@ -155,6 +174,7 @@ namespace {
 
         Memory::Write(Game() + c_HitmanSensorFieldRva, &s_Sensor, sizeof(s_Sensor));
         SwapDisguise(s_Disguise, s_Player); // the player's state in, the host's out
+        Memory::Call(Game() + c_DisguiseAreaPassRva, { s_Disguise, 0, 0, 0 }, s_Result);
         Memory::Call(Game() + c_DisguiseHeroPassRva, { s_Disguise, 0, 0, 0 }, s_Result);
         SwapDisguise(s_Disguise, s_Player); // the host's back, the player's kept
         Memory::Write(Game() + c_HitmanSensorFieldRva, &s_HostSensor, sizeof(s_HostSensor));
@@ -272,14 +292,17 @@ void Heroes::Update() {
 }
 
 std::string Heroes::Describe() {
-    char s_Text[256];
+    char s_Text[512];
     int s_Length = snprintf(s_Text, sizeof(s_Text), "role %d passes %d sent %d received %d copied %d;", Role(), g_Passes, g_Sent, g_ReceivedCount,
                             g_Copied);
     for (int i = 0; i < 4; ++i) {
         uint8_t s_Trespassing = 0;
         if (g_Sensors[i].m_Built && Memory::Read(g_Sensors[i].m_Words[1] + 0x6C, s_Trespassing)) {
-            s_Length += snprintf(s_Text + s_Length, sizeof(s_Text) - s_Length, " slot %d conditions %llx trespassing %d", i,
-                                 static_cast<unsigned long long>(g_Sensors[i].m_Words[0]), s_Trespassing);
+            const uint8_t* s_Area = g_Sensors[i].m_Disguise + (0x48 - 0x30);
+            s_Length += snprintf(s_Text + s_Length, sizeof(s_Text) - s_Length,
+                                 " slot %d conditions %llx trespassing %d in-area %d %d %d zones %zu", i,
+                                 static_cast<unsigned long long>(g_Sensors[i].m_Words[0]), s_Trespassing, s_Area[0], s_Area[1], s_Area[2],
+                                 g_Sensors[i].m_Zones.size() / 4);
         }
     }
     return s_Text;
