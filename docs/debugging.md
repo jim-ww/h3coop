@@ -13,7 +13,11 @@ for one player, not the other" bugs.
   - `watch <addr> [bytes]` / `unwatch`: who writes a field. Game 1 only; it
     has crashed game 2
   - `read`, `write`, `class`, `call`, `scan`, `path`
-- `re/query.sh decompile|xrefs|symbols|functions|field`: the Ghidra project.
+  - `watchdrop`: watch the state of the next item another player drops
+  - `freeze`: hold a game until `cmd.sh N --thaw`; `zhm/build.sh` freezes
+    both games while it compiles (running games slow it to minutes)
+- `re/query.sh decompile|xrefs|symbols|functions|disasm|field`: the Ghidra
+  project (`disasm` for code Ghidra has no function for).
   `field 0x192` lists every instruction using that offset, handy to find who
   writes a flag. Each query takes about 20 s.
 - `zhm/build.sh` reloads CoopCore in both games; no restart needed.
@@ -44,3 +48,9 @@ for one player, not the other" bugs.
 Order of messages matters: on a client, replicated entity state can arrive
 before the message saying who acted, so timing heuristics have to look at
 what the local player did, not at the last message.
+
+Log lines from CoopCore go to `Retail/ZHMModLoader.log` (host) and
+`p2/ZHMModLoader.log` (second game); add temporary `Logger::Info` lines with
+a common prefix and grep both. Watchpoints and hooks that log call stacks
+(`RtlCaptureStackBackTrace`) found the closet pins and the item hide in one
+test each.

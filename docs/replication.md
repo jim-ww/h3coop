@@ -135,24 +135,53 @@ On a change the reader takes the old hand item out (`0x1408c7e60`) and, if
 the new one is not in the inventory, creates it (`CreateItem`, type 2). It
 cannot tell a drop from putting the item away.
 
-Dropping (`0x1408c31f0`, the hand controller and its hand items) is started
-by an animation event of the character's state machine (`ZState…` states fed
-by `SCharacterRequestContext…` requests; there is no drop state, it is part of
-holding/empty-handed). A copy of a remote Hitman sometimes runs it from the
-replicated input, sometimes not, so drops are not reliable that way.
+Dropping is `0x1408c31f0 ({inventory, ?, hand list*}*, TArray<{ZEntityRef,
+IItem}>*)`, started by an animation event of the character's state machine
+(`ZState…` states fed by `SCharacterRequestContext…` requests; there is no
+drop state). A copy of a remote Hitman runs it from the replicated input most
+of the time, not always. Putting an item in a hand is `0x1402ef2d0 (hitman,
+{ZEntityRef, IItem}*, hand)`: add to the inventory (`0x1408d0650` on
+`[inventory+0x40]`), then equip (`0x1408ce220 ([inventory+0x40], item, right
+hand, 0, 0)`). A Hitman's inventory: QueryInterface (`0x140f12dd0`) of
+`[[ZHitman5+0xf28]+0xb8]` for type `0x1446310d0`. An item's entity ref is its
+object +0x8 and its IItem +0x20 (`ZHM5ItemWeapon`).
 
-Where items stand:
+### What CoopCore does (`Items.cpp`, `Net.cpp`)
 
-- level items and the host's drops show on the client
-- a client's drop: the host's copy usually keeps the item in hand, and the
-  host's item state then overrides the client's dropped item (no model, no
-  pickup prompt)
-- remote hand changes can create duplicates when the inventory update comes
-  before the pickup action finishes
+- Item ids from the repository id: replicas of runtime items pair up.
+- `Net`: our own RPC4 slot `H3COOP_CORE` on the game's connection (register
+  `0x14117c070 (rpc4, name, callback, 0, ctx)` on `ZNetworkComponent+0x18`,
+  send with Signal `0x14117c6c0`; callbacks get `(BitStream*, Packet*, name,
+  ctx)`); messages are a type byte and a payload.
+- A player's own drops are announced (message 1: slot, item path hash).
+  Other machines drop that item from their copy: when its hand empties (the
+  hand removal from the inventory update is held back and replaced by the
+  drop), or after a second by looking the item up by key (a registry of
+  items from the item replicas' tick methods).
+- Hand removals from the inventory update wait 1.5 s and are skipped for
+  items dropped in the last 15 s (matched by either pointer the game passes:
+  the drop hook gets the entity ref, the removal the other one).
 
-Plan: the host owns every inventory change. Drops become requests (an RPC4
-slot of our own: register with `0x14117c070 (rpc4, name, callback, 0, ctx)`
-on `ZNetworkComponent+0x18`, send with Signal `0x14117c6c0`; callbacks get
-`(BitStream*, Packet*, name, ctx)`), the host drops through the character
-request system, and remote copies stop creating and removing hand items on
-their own.
+### Where items stand (2026-11-17)
+
+- level items sync; a client's drop shows on the host and both can pick it
+  up; the host's drops and pickups work for the host
+- after the host picks an item up, the client cannot pick it up any more
+- the host's drop reaches the client (replayed by key), but when the host
+  picks its item up again the client's copy of the host holds nothing (holding
+  animation, no model): the item replica puts the synced item in the copy's
+  inventory (`0x140e1d050` from the replica's vf17) and the hand-only
+  inventory update finds it there, so nothing equips it
+
+### Work in progress (uncommitted in `Items.cpp`)
+
+- destroy sync: the host announces items it destroys (message 2: key and the
+  IItemBase offset; hook on the SDK's `ZWorldInventory_DestroyItem`),
+  clients destroy their copy if they have it lying in the world. Untested:
+  the host's own re-pickup does not destroy anything (it picks up the same
+  object)
+- equip on attach: after the item replica attaches an item to a remote
+  player's copy, call the equip above. The block sits before the helpers it
+  uses (`Game`, `Inventory`) and does not compile yet: move it below
+  `ReplayDrop`'s helpers (before `IsHost`).
+- debug logging (`items:` lines) to remove once items work

@@ -66,12 +66,13 @@ Works:
   spawn cover it never left; see `docs/replication.md`)
 
 Open:
-- the client cannot pick up, drop, interact, disguise or fight in melee;
-  NPCs do not see the client (see `docs/sync.md`)
+- items: drops and pickups half work (see `docs/sync.md` and
+  `docs/replication.md`, Items); work in progress
+- doors: opened doors stay drawn closed on the client; lock state does not
+  sync
+- the client cannot fight in melee or disguise; NPCs do not see the client
+  (not retested since the action fixes)
 - the host crashes in movement code with two Hitmen; two checks are guarded
-- the client has crashed a few times without a logged cause; every
-  exception is logged now
-- some lag in client movement (possibly just performance)
 
 ## Next
 

@@ -18,10 +18,10 @@ Legend: ok, broken, ? (not tested yet).
 | kill by shooting | ok | |
 | "mission points" (watch/listen spots) | probably ok | |
 | holding the rifle | broken | hands or stance look wrong |
-| pick up items | ? | prompts work again; sync not retested |
-| drop items | broken | dropped on the client, never appears on the host |
-| interact (doors, objects) | ? | prompts work again for both players (occlusion fix); doors not retested |
-| hide in containers | ok | only the player who uses it hides; the other player still sees a "get out" prompt that does nothing |
+| pick up items | partly | level items ok; after the host picks an item up the client cannot (see replication.md, Items) |
+| drop items | partly | a client's drop shows on the host and both can pick it up; a host's re-picked item shows no model in its hand on the client |
+| interact (doors, objects) | partly | prompts work; a door opened by either player lets the client through but stays drawn closed on the client; a door locked on one side and opened from the other stays locked |
+| hide in containers | ok | each player hides and gets out on both screens; the other player's stray get-out prompt is refused |
 | disguise | broken | |
 | melee: subdue, kill | broken | |
 | drag, dump bodies | ? | |
@@ -39,7 +39,7 @@ Legend: ok, broken, ? (not tested yet).
 | distract by shooting | broken | |
 | alarms, cameras, guards searching | ? | |
 | bodies found | ? | |
-| doors opened by the other player | ? | |
+| doors opened by the other player | partly | see interact |
 | objectives, mission end, scoring | ? | |
 
 ## Likely causes
