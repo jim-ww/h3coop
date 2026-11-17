@@ -166,9 +166,14 @@ perceptible, and the client's Hitman is in it (10 entries): rays from NPCs to
 the client are cast. Only the hero's entry is special-cased
 (`0x14042D710` skips its rays when `0x1404301E0`/`0x140430500` pass), and the
 results for "the hero" are read back through the hero id (+0x1A8) in the
-result steps (`0x14042DCD0`, `0x14042E400`). Next: how those steps turn
-results into the hero's visibility, and how to give the client's id the same
-treatment without a second update.
+result steps (`0x14042DCD0`, `0x14042E400`). `0x14042E400` walks each
+NPC's sight results: a sighted perceptible becomes the NPC's "sees the
+Hitman" knowledge (its record from `actor+0x2E8` vf `0xA0`, facts in the
+pool `DAT_14307B868`) only when its id equals the sensor's single hero id
+(+0x1A8). With per-NPC focus that comparison has to use the NPC's focus
+player's perceptible id: either patch the comparisons in that loop to look
+the id up per NPC, or run only that step again for NPCs focused on another
+player (not the whole update).
 
 The trespassing situation UI below is a different indicator: `ZTrespassingUIEntity`
 (`0x1401F99D0`) looks for an active trespassing situation (type 7 in the
