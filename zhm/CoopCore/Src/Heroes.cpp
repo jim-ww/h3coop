@@ -13,6 +13,7 @@
 #include <MinHook.h>
 #include <Windows.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -111,6 +112,7 @@ namespace {
         std::map<uintptr_t, uint32_t> m_ZoneFlags; // zone node, its +0x3C..+0x3F
         uintptr_t m_ZoneList[3]; // the disguise sensor's +0x18, +0x20, +0x28
         bool m_HasZoneList;
+        int32_t m_Perceptible; // the Hitman's perceptible id (0: unknown)
     };
     Sensor g_Sensors[4] {};
     ULONGLONG g_SentAt = 0;
@@ -373,10 +375,12 @@ namespace {
     }
 
     float Attention(uintptr_t p_Actor) {
-        uintptr_t s_Knowledge = 0, s_Vtable = 0, s_Get = 0, s_Record = 0;
+        // An object embedded at actor+0x2E8 (its vtable first).
+        const uintptr_t s_Knowledge = p_Actor + 0x2E8;
+        uintptr_t s_Vtable = 0, s_Get = 0, s_Record = 0;
         float s_Attention = 0.f;
-        if (Memory::Read(p_Actor + 0x2E8, s_Knowledge) && s_Knowledge && Memory::Read(s_Knowledge, s_Vtable) &&
-            Memory::Read(s_Vtable + 0xA0, s_Get) && Memory::Call(s_Get, { s_Knowledge, 0, 0, 0 }, s_Record) && s_Record) {
+        if (Memory::Read(s_Knowledge, s_Vtable) && s_Vtable && Memory::Read(s_Vtable + 0xA0, s_Get) &&
+            Memory::Call(s_Get, { s_Knowledge, 0, 0, 0 }, s_Record) && s_Record) {
             Memory::Read(s_Record + 0x64, s_Attention);
         }
         return s_Attention;
@@ -457,6 +461,90 @@ namespace {
 
         PerceiveCall s_Call { p_Function, reinterpret_cast<uintptr_t>(g_Sensors[s_Focus].m_Words), p_Entry };
         Actions::RunAsPlayer(s_Focus, &RunPerceive, &s_Call);
+    }
+
+    // Sight. The visibility sensor's result step (0x14042E400) turns a
+    // sighted perceptible into the NPC's "sees the Hitman" only when its id
+    // equals the sensor's hero id: at 0x14042E55E, MOV EAX,[RBP+0x1A8]
+    // (6 bytes; RBP the sensor, RDI the NPC's entry, actor at [RDI+8]) right
+    // before CMP [RBX],EAX. That load is replaced by a stub that asks
+    // FocusHeroId for the NPC's focus player's perceptible id and returns to
+    // 0x14042E564. A character's perceptible id: its interface 0x144628D48,
+    // vf 0x28.
+    constexpr uintptr_t c_SightCompareRva = 0x42E55E;
+    constexpr uintptr_t c_SightCompareNextRva = 0x42E564;
+    constexpr uintptr_t c_PerceptibleInterfaceRva = 0x4628D48;
+
+    int32_t PerceptibleOf(int p_Slot) {
+        int32_t& s_Cached = g_Sensors[p_Slot].m_Perceptible;
+        if (s_Cached) {
+            return s_Cached;
+        }
+        const auto s_Entity = reinterpret_cast<uintptr_t>(Players::EntityRef(p_Slot));
+        uintptr_t s_Interface = 0, s_Vtable = 0, s_Get = 0, s_Id = 0;
+        if (s_Entity && Memory::Call(Game() + c_QueryInterfaceRva, { s_Entity, Game() + c_PerceptibleInterfaceRva, 0, 0 }, s_Interface) &&
+            s_Interface && Memory::Read(s_Interface, s_Vtable) && Memory::Read(s_Vtable + 0x28, s_Get) &&
+            Memory::Call(s_Get, { s_Interface, 0, 0, 0 }, s_Id)) {
+            s_Cached = static_cast<int32_t>(s_Id);
+        }
+        return s_Cached;
+    }
+
+    std::atomic<int> g_SightCalls { 0 }, g_SightRedirected { 0 };
+
+    int32_t __fastcall FocusHeroId(uintptr_t p_VisibilitySensor, uintptr_t p_Entry) {
+        ++g_SightCalls;
+        int32_t s_Hero = 0;
+        Memory::Read(p_VisibilitySensor + 0x1A8, s_Hero);
+        uintptr_t s_Actor = 0;
+        if (!Memory::Read(p_Entry + 8, s_Actor) || !s_Actor) {
+            return s_Hero;
+        }
+
+        int s_Focus = -1;
+        {
+            std::lock_guard s_Lock(g_FocusMutex);
+            const auto s_Found = g_Focus.find(s_Actor);
+            if (s_Found != g_Focus.end()) {
+                s_Focus = s_Found->second;
+            }
+        }
+        if (s_Focus < 0 || s_Focus == Players::LocalMultiplayerSlot()) {
+            return s_Hero;
+        }
+        const int32_t s_Id = PerceptibleOf(s_Focus);
+        if (s_Id) {
+            ++g_SightRedirected;
+        }
+        return s_Id ? s_Id : s_Hero;
+    }
+
+    // push rcx, rdx, r8..r11; sub rsp,0x20; mov rcx,rbp; mov rdx,rdi;
+    // mov rax,FocusHeroId; call rax; add rsp,0x20; pop r11..r8, rdx, rcx;
+    // jmp [rip]; dq next.
+    void* BuildSightStub() {
+        const uint8_t s_Code[] = {
+            0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, // pushes
+            0x48, 0x83, 0xEC, 0x20,                                     // sub rsp, 0x20
+            0x48, 0x89, 0xE9,                                           // mov rcx, rbp
+            0x48, 0x89, 0xFA,                                           // mov rdx, rdi
+            0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,                         // mov rax, imm64
+            0xFF, 0xD0,                                                 // call rax
+            0x48, 0x83, 0xC4, 0x20,                                     // add rsp, 0x20
+            0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59, // pops
+            0xFF, 0x25, 0, 0, 0, 0,                                     // jmp [rip]
+            0, 0, 0, 0, 0, 0, 0, 0,                                     // next
+        };
+        auto* s_Stub = static_cast<uint8_t*>(VirtualAlloc(nullptr, sizeof(s_Code), MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+        if (!s_Stub) {
+            return nullptr;
+        }
+        memcpy(s_Stub, s_Code, sizeof(s_Code));
+        const auto s_Function = reinterpret_cast<uint64_t>(&FocusHeroId);
+        const uint64_t s_Next = Game() + c_SightCompareNextRva;
+        memcpy(s_Stub + 22, &s_Function, 8);
+        memcpy(s_Stub + sizeof(s_Code) - 8, &s_Next, 8);
+        return s_Stub;
     }
 
     void __fastcall OnPerceive(uintptr_t p_Sensor, uintptr_t p_Actor) {
@@ -548,13 +636,16 @@ std::string Heroes::Describe() {
             }
         }
     }
-    int s_Length = snprintf(s_Text, sizeof(s_Text), "role %d passes %d sent %d received %d copied %d; NPCs focused on 0..3: %d %d %d %d;", Role(),
-                            g_Passes, g_Sent, g_ReceivedCount, g_Copied, s_Focus[0], s_Focus[1], s_Focus[2], s_Focus[3]);
+    int s_Length = snprintf(s_Text, sizeof(s_Text),
+                            "role %d passes %d sent %d received %d copied %d; NPCs focused on 0..3: %d %d %d %d; sight checks %d redirected %d "
+                            "(client perceptible %d);",
+                            Role(), g_Passes, g_Sent, g_ReceivedCount, g_Copied, s_Focus[0], s_Focus[1], s_Focus[2], s_Focus[3],
+                            g_SightCalls.load(), g_SightRedirected.load(), g_Sensors[1].m_Perceptible);
     {
         std::lock_guard s_Lock(g_FocusMutex);
         for (const auto& [s_Actor, s_Slot] : g_Focus) {
             const float s_Attention = Attention(s_Actor);
-            if (s_Slot != Players::LocalMultiplayerSlot() && s_Attention > 0.f && s_Length < 400) {
+            if (s_Attention > 0.f && s_Length < 400) {
                 s_Length += snprintf(s_Text + s_Length, sizeof(s_Text) - s_Length, " npc %llx->%d attention %.2f;",
                                      static_cast<unsigned long long>(s_Actor), s_Slot, s_Attention);
             }
@@ -574,6 +665,13 @@ std::string Heroes::Describe() {
 
 void Heroes::Install() {
     Net::Listen(c_HeroMessage, &OnHeroMessage);
+
+    void* s_Original = nullptr;
+    const auto s_Compare = reinterpret_cast<void*>(Game() + c_SightCompareRva);
+    void* s_Stub = BuildSightStub();
+    if (!s_Stub || MH_CreateHook(s_Compare, s_Stub, &s_Original) != MH_OK || MH_EnableHook(s_Compare) != MH_OK) {
+        Logger::Warn("[CoopProbe] could not patch the sight comparison");
+    }
 
     for (const auto [s_Rva, s_Detour, s_Original] : {
              std::tuple { c_UpdateRva, reinterpret_cast<void*>(&OnUpdate), reinterpret_cast<void**>(&g_Update) },

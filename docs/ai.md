@@ -175,6 +175,19 @@ player's perceptible id: either patch the comparisons in that loop to look
 the id up per NPC, or run only that step again for NPCs focused on another
 player (not the whole update).
 
+Done (`Heroes.cpp`): the load at `0x14042E55E` (MOV EAX,[RBP+0x1A8]) jumps to
+a stub that calls `FocusHeroId(sensor, NPC entry)` and returns to
+`0x14042E564`; NPCs focused on another player compare against that
+player's perceptible id. Live: most sight checks redirect to the client's
+id.
+
+Situations carry their hero: a stand-off against the host (type 17,
+`AIST_StandOff`) had the host's Hitman entity at +0x20. So the situation
+system holds a hero per situation; what creates them picks the local player.
+
+Knowledge record: `actor+0x2E8` is an embedded object (vtable first), not a
+pointer; vf `0xA0` on it gives the record (attention +0x64).
+
 The trespassing situation UI below is a different indicator: `ZTrespassingUIEntity`
 (`0x1401F99D0`) looks for an active trespassing situation (type 7 in the
 situation list `DAT_143154B30`) and checks its hero's condition `0x14` and
