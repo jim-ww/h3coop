@@ -135,7 +135,15 @@ Final Test (`herorefs`). Next: which pins the client's volume events reach,
 and why its zones do not count (CoopCore commands `volumes`, `herorefs`,
 `areas`, `situations`, `heroes`).
 
-The HUD's trespass warning is not that state: `ZTrespassingUIEntity`
+The client's HUD reads its hero's condition set, not `ZAIGameState`
+(`0x1401ED750` reads condition 0x14 from the actor manager's hitman sensor's
+set). The host sends the active condition ids of each player's set with the
+hero state; the client sets them in its own hero's set for 0.3 s each update
+(`ConditionSet_Set`), so dropped ones expire. Verified live: the client's HUD
+shows trespassing in restricted areas and clears outside, the host's is
+unaffected.
+
+The trespassing situation UI below is a different indicator: `ZTrespassingUIEntity`
 (`0x1401F99D0`) looks for an active trespassing situation (type 7 in the
 situation list `DAT_143154B30`) and checks its hero's condition `0x14` and
 distance. Situations are host-only AI objects for the one hero: the next

@@ -74,6 +74,17 @@ namespace {
     constexpr uint8_t c_HeroMessage = 4;
     constexpr ULONGLONG c_SendIntervalMs = 100;
 
+    // The hero's conditions (timed facts; the HUD reads trespassing 0x14 and
+    // others from the condition set of the actor manager's hitman sensor).
+    // A set keeps ids at +0x9C (count +0x19C); 0x1403AD800 (set, id) tells
+    // whether one is active, 0x1403AD6B0 (set, id, seconds) sets one. The
+    // host sends the active ids; clients set them in their own hero's set
+    // for a little longer than the send interval, so dropped ones expire.
+    constexpr uintptr_t c_ConditionHasRva = 0x3AD800;
+    constexpr uintptr_t c_ConditionSetRva = 0x3AD6B0;
+    constexpr size_t c_MaxConditions = 96;
+    constexpr float c_ConditionSeconds = 0.3f;
+
     // Hero state fields the HUD copy reads.
     constexpr std::pair<uint32_t, uint32_t> c_Ranges[] = { { 0x60, 0x170 }, { 0x220, 0x248 }, { 0x4E0, 0x4F0 } };
     constexpr size_t c_StateBytes = (0x170 - 0x60) + (0x248 - 0x220) + (0x4F0 - 0x4E0);
@@ -103,6 +114,7 @@ namespace {
 
     std::mutex g_Mutex;
     std::vector<uint8_t> g_Received;
+    std::vector<int32_t> g_ReceivedConditions;
     int g_Passes = 0, g_Sent = 0, g_ReceivedCount = 0, g_Copied = 0;
 
     uintptr_t Game() {
@@ -212,15 +224,44 @@ namespace {
         Memory::Write(Game() + c_HitmanSensorFieldRva, &s_HostSensor, sizeof(s_HostSensor));
     }
 
-    void SendState(int p_Slot, uintptr_t p_State) {
-        uint8_t s_Payload[1 + c_StateBytes];
+    // Payload: slot, the HUD's hero state fields, condition count, ids.
+    void SendState(int p_Slot, const Sensor& p_Sensor) {
+        uint8_t s_Payload[1 + c_StateBytes + 1 + c_MaxConditions * 4];
         s_Payload[0] = static_cast<uint8_t>(p_Slot);
         size_t s_At = 1;
         for (const auto& [s_Begin, s_End] : c_Ranges) {
-            Memory::Read(p_State + s_Begin, s_Payload + s_At, s_End - s_Begin);
+            Memory::Read(p_Sensor.m_Words[1] + s_Begin, s_Payload + s_At, s_End - s_Begin);
             s_At += s_End - s_Begin;
         }
-        Net::Send(c_HeroMessage, s_Payload, sizeof(s_Payload));
+
+        const uintptr_t s_Set = p_Sensor.m_Words[0];
+        uint32_t s_Count = 0;
+        Memory::Read(s_Set + 0x19C, s_Count);
+        uint8_t& s_Active = s_Payload[s_At++];
+        s_Active = 0;
+        for (uint32_t i = 0; i < s_Count && i < 64 && s_Active < c_MaxConditions; ++i) {
+            int32_t s_Id = 0;
+            uintptr_t s_Has = 0;
+            Memory::Read(s_Set + 0x9C + i * 4, s_Id);
+            if (Memory::Call(Game() + c_ConditionHasRva, { s_Set, static_cast<uintptr_t>(s_Id), 0, 0 }, s_Has) && (s_Has & 0xFF)) {
+                memcpy(s_Payload + s_At, &s_Id, 4);
+                s_At += 4;
+                ++s_Active;
+            }
+        }
+        Net::Send(c_HeroMessage, s_Payload, s_At);
+    }
+
+    using SetCondition_t = void(__fastcall*)(uintptr_t p_Set, int32_t p_Id, float p_Seconds);
+
+    bool SetCondition(uintptr_t p_Set, int32_t p_Id) {
+        __try {
+            reinterpret_cast<SetCondition_t>(Game() + c_ConditionSetRva)(p_Set, p_Id, c_ConditionSeconds);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            return false;
+        }
     }
 
     void __fastcall OnUpdate(uintptr_t p_Sensor) {
@@ -255,7 +296,7 @@ namespace {
             Memory::Write(Game() + c_NextActorRva, &s_NextActor, sizeof(s_NextActor));
 
             if (s_Send) {
-                SendState(i, g_Sensors[i].m_Words[1]);
+                SendState(i, g_Sensors[i]);
                 ++g_Sent;
             }
         }
@@ -286,6 +327,15 @@ namespace {
 
         std::lock_guard s_Lock(g_Mutex);
         g_Received.assign(p_Payload + 1, p_Payload + 1 + c_StateBytes);
+        g_ReceivedConditions.clear();
+        if (p_Size > 1 + c_StateBytes) {
+            const uint8_t s_Count = p_Payload[1 + c_StateBytes];
+            for (size_t i = 0; i < s_Count && 2 + c_StateBytes + i * 4 + 4 <= p_Size; ++i) {
+                int32_t s_Id;
+                memcpy(&s_Id, p_Payload + 2 + c_StateBytes + i * 4, 4);
+                g_ReceivedConditions.push_back(s_Id);
+            }
+        }
         ++g_ReceivedCount;
     }
 }
@@ -296,9 +346,20 @@ void Heroes::Update() {
     }
 
     std::vector<uint8_t> s_Received;
+    std::vector<int32_t> s_Conditions;
     {
         std::lock_guard s_Lock(g_Mutex);
         s_Received = g_Received;
+        s_Conditions.swap(g_ReceivedConditions);
+    }
+
+    // The client's own hero: the actor manager's hitman sensor's condition set.
+    uintptr_t s_MainSensor = 0, s_Set = 0;
+    if (!s_Conditions.empty() && Memory::Read(Game() + c_HitmanSensorFieldRva, s_MainSensor) && s_MainSensor &&
+        Memory::Read(s_MainSensor, s_Set) && s_Set) {
+        for (const int32_t s_Id : s_Conditions) {
+            SetCondition(s_Set, s_Id);
+        }
     }
     const int s_Local = Players::LocalMultiplayerSlot();
     if (s_Received.size() != c_StateBytes || s_Local < 0) {
