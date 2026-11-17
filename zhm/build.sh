@@ -44,10 +44,10 @@ curl="$(nix build --inputs-from "$sdk" nixpkgs#curl.out --no-link --print-out-pa
 python="$(nix build --inputs-from "$sdk" nixpkgs#python3 --no-link --print-out-paths)/bin"
 
 # Running games slow the build down a lot; freeze them while it runs (only
-# those whose core answers).
+# those whose core answers; cmd.sh drops the command when a game does not).
 frozen=()
 for game in 1 2; do
-    if timeout 5 "$here/cmd.sh" "$game" freeze >/dev/null 2>&1; then
+    if "$here/cmd.sh" "$game" freeze >/dev/null 2>&1; then
         frozen+=("$game")
     fi
 done
