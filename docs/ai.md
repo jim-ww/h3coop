@@ -69,12 +69,12 @@ hero state `+0x480`). Behaviour reasons from those. So NPC memory is about
 | calls | function | what |
 | --- | --- | --- |
 | 9657 | `ZHitman5` vf10 | a Hitman asking whether it is the local one |
-| 8613 | `0x140159930` | ? |
-| 7743 | `ZHitman5` vf9 | a Hitman asking whether it is the local one |
-| 5742 | hitman sensor perception, `0x1400DD740` | per-NPC perception of the hero |
-| 3741 | `0x1400BB590` | ? |
-| 3045 | `0x140509A10` | ? |
-| 2871 | `0x1404244B0` | ? |
+| 8613 | `0x140159930` | hero: the Hitman's position, for AI distance checks |
+| 7743 | `ZHitman5` vf9 | identity: does one of this Hitman's controlling players have my GUID |
+| 5742 | hitman sensor perception, `0x1400DD740` (returns the Hitman `{ref, ZHitman5}`) | hero: per-NPC perception |
+| 3741 | `0x1400BB590` | this machine: the local input device (+0x220) |
+| 3045 | `0x140509A10` | hero: the Hitman's flags (`+0xE28`), closets and body containers |
+| 2871 | `0x1404244B0` | hero: per-NPC perception helper (clients return early) |
 | ~174 each | input gates (`ZInputCan*`), HUD data, audio listener, doors | this machine's player: right as is |
 
 Two kinds of lookup: "who is the hero" (the AI, situations) and "is this

@@ -85,3 +85,7 @@
 0x140423b70	function	ZGameStatsManager::CopyHeroState_maybe	Copies the hero state into the HUD game state (ZAIGameState at 0x1430cc0a8): trespassing from +0x6c, etc.
 0x1430cc060	data	g_GameStatsManager	ZGameStatsManager; ZAIGameState at +0x48 (trespassing bit 0 of +0xc1).
 0x140d43ca0	function	PlayerRegistry_GetLocalHitman_maybe	Local player helper used by the hitman perception and others (registry GUID loop).
+0x140159930	function	Hero_GetPosition_maybe	The local player's Hitman position (+0x330 spatial vf 0x48), for AI distance checks.
+0x1400dd740	function	Hero_GetHitmanRef_maybe	{ZEntityRef, ZHitman5*} of the local player's Hitman (via PlayerRegistry_GetLocalHitman_maybe).
+0x140509a10	function	Hero_GetFlags_maybe	Reads the local Hitman's flags (+0xe28); closets and body containers.
+0x1402e0640	function	ZHitman5::IsControlledLocally_maybe	vf9: true if one of the players controlling this Hitman has this machine's GUID.
