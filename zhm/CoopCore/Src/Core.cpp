@@ -6,6 +6,7 @@
 #include "GuardedCalls.h"
 #include "HitmanUpdate.h"
 #include "Doors.h"
+#include "Focus.h"
 #include "Items.h"
 #include "Net.h"
 #include "LobbyJoin.h"
@@ -85,6 +86,7 @@ COOP_EXPORT void CoopCore_Load(const CoopHost* p_Host) {
     Actions::Install();
     Items::Install();
     Doors::Install();
+    Focus::Install();
 
     Log("[CoopProbe] core loaded");
 }

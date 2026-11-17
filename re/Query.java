@@ -63,11 +63,16 @@ public class Query extends GhidraScript {
                 }
             }
             case "xrefs" -> {
-                for (Reference reference : getReferencesTo(address(args[1]))) {
-                    Address from = reference.getFromAddress();
-                    Function function = getFunctionContaining(from);
-                    out.println(from + " " + reference.getReferenceType() + " in " +
-                        (function == null ? "?" : function.getName() + " @ " + function.getEntryPoint()));
+                for (int i = 1; i < args.length; i++) {
+                    if (args.length > 2) {
+                        out.println("== " + args[i]);
+                    }
+                    for (Reference reference : getReferencesTo(address(args[i]))) {
+                        Address from = reference.getFromAddress();
+                        Function function = getFunctionContaining(from);
+                        out.println(from + " " + reference.getReferenceType() + " in " +
+                            (function == null ? "?" : function.getName(true) + " @ " + function.getEntryPoint()));
+                    }
                 }
             }
             case "symbols" -> {
