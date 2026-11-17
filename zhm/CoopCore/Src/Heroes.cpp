@@ -7,6 +7,9 @@
 #include "Net.h"
 #include "Players.h"
 
+#include <Glacier/ZEntity.h>
+#include <Glacier/ZSpatialEntity.h>
+
 #include <MinHook.h>
 #include <Windows.h>
 
@@ -302,16 +305,134 @@ namespace {
         }
     }
 
-    void __fastcall OnPerceive(uintptr_t p_Sensor, uintptr_t p_Actor) {
-        if (!t_HeroPass) {
-            g_Perceive(p_Sensor, p_Actor);
+    // NPC focus. The per-NPC perception (0x1404201A0, then 0x1404228B0;
+    // (sensor, actor entry), the actor at entry+0x8) judges "the Hitman" of
+    // the sensor it is given and keeps one knowledge record per NPC (actor
+    // +0x2E8 vf 0xA0; attention at +0x64). Each NPC deals with one player:
+    // it keeps its focus while it has attention on them, otherwise takes the
+    // nearest player. An NPC focused on another player perceives with that
+    // player's sensor, as that player.
+    std::mutex g_FocusMutex;
+    std::map<uintptr_t, int> g_Focus; // actor, player slot
+
+    bool PositionOf(void* p_Spatial, float (&p_Out)[3]) {
+        __try {
+            if (!p_Spatial) {
+                return false;
+            }
+            const auto s_Matrix = static_cast<ZSpatialEntity*>(p_Spatial)->GetObjectToWorldMatrix();
+            p_Out[0] = s_Matrix.Trans.x;
+            p_Out[1] = s_Matrix.Trans.y;
+            p_Out[2] = s_Matrix.Trans.z;
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            return false;
         }
     }
 
-    void __fastcall OnPerceiveAfter(uintptr_t p_Sensor, uintptr_t p_Actor) {
-        if (!t_HeroPass) {
-            g_PerceiveAfter(p_Sensor, p_Actor);
+    void* ActorSpatial(uintptr_t p_Actor) {
+        __try {
+            return ZEntityRef(reinterpret_cast<ZEntityType**>(p_Actor + 8)).QueryInterface<ZSpatialEntity>();
         }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            return nullptr;
+        }
+    }
+
+    float Attention(uintptr_t p_Actor) {
+        uintptr_t s_Knowledge = 0, s_Vtable = 0, s_Get = 0, s_Record = 0;
+        float s_Attention = 0.f;
+        if (Memory::Read(p_Actor + 0x2E8, s_Knowledge) && s_Knowledge && Memory::Read(s_Knowledge, s_Vtable) &&
+            Memory::Read(s_Vtable + 0xA0, s_Get) && Memory::Call(s_Get, { s_Knowledge, 0, 0, 0 }, s_Record) && s_Record) {
+            Memory::Read(s_Record + 0x64, s_Attention);
+        }
+        return s_Attention;
+    }
+
+    int ChooseFocus(uintptr_t p_Actor) {
+        const int s_Local = Players::LocalMultiplayerSlot();
+        int s_Current = s_Local;
+        {
+            std::lock_guard s_Lock(g_FocusMutex);
+            const auto s_Found = g_Focus.find(p_Actor);
+            if (s_Found != g_Focus.end()) {
+                s_Current = s_Found->second;
+            }
+        }
+        if (Attention(p_Actor) > 0.f && Players::Hitman(s_Current)) {
+            return s_Current;
+        }
+
+        float s_Npc[3];
+        if (!PositionOf(ActorSpatial(p_Actor), s_Npc)) {
+            return s_Current;
+        }
+        int s_Best = s_Local;
+        float s_BestDistance = 1e30f;
+        for (int i = 0; i < 4; ++i) {
+            float s_Hero[3];
+            if (!Players::Hitman(i) || (i != s_Local && !g_Sensors[i].m_Built) || !PositionOf(Players::Spatial(i), s_Hero)) {
+                continue;
+            }
+            const float s_Dx = s_Hero[0] - s_Npc[0], s_Dy = s_Hero[1] - s_Npc[1], s_Dz = s_Hero[2] - s_Npc[2];
+            const float s_Distance = s_Dx * s_Dx + s_Dy * s_Dy + s_Dz * s_Dz;
+            if (s_Distance < s_BestDistance) {
+                s_BestDistance = s_Distance;
+                s_Best = i;
+            }
+        }
+        return s_Best;
+    }
+
+    struct PerceiveCall {
+        Perceive_t m_Function;
+        uintptr_t m_Sensor;
+        uintptr_t m_Actor;
+    };
+
+    void RunPerceive(void* p_Call) {
+        const auto& s_Call = *static_cast<PerceiveCall*>(p_Call);
+        s_Call.m_Function(s_Call.m_Sensor, s_Call.m_Actor);
+    }
+
+    // Runs one of the two perception steps for the NPC's focus.
+    void PerceiveFor(Perceive_t p_Function, uintptr_t p_Sensor, uintptr_t p_Entry, bool p_Choose) {
+        uintptr_t s_Actor = 0;
+        if (t_HeroPass || Role() != 1 || !Memory::Read(p_Entry + 8, s_Actor) || !s_Actor) {
+            if (!t_HeroPass) {
+                p_Function(p_Sensor, p_Entry);
+            }
+            return;
+        }
+
+        int s_Focus;
+        if (p_Choose) {
+            s_Focus = ChooseFocus(s_Actor);
+            std::lock_guard s_Lock(g_FocusMutex);
+            g_Focus[s_Actor] = s_Focus;
+        }
+        else {
+            std::lock_guard s_Lock(g_FocusMutex);
+            const auto s_Found = g_Focus.find(s_Actor);
+            s_Focus = s_Found != g_Focus.end() ? s_Found->second : Players::LocalMultiplayerSlot();
+        }
+
+        if (s_Focus == Players::LocalMultiplayerSlot() || s_Focus < 0 || !g_Sensors[s_Focus].m_Built) {
+            p_Function(p_Sensor, p_Entry);
+            return;
+        }
+
+        PerceiveCall s_Call { p_Function, reinterpret_cast<uintptr_t>(g_Sensors[s_Focus].m_Words), p_Entry };
+        Actions::RunAsPlayer(s_Focus, &RunPerceive, &s_Call);
+    }
+
+    void __fastcall OnPerceive(uintptr_t p_Sensor, uintptr_t p_Actor) {
+        PerceiveFor(g_Perceive, p_Sensor, p_Actor, true);
+    }
+
+    void __fastcall OnPerceiveAfter(uintptr_t p_Sensor, uintptr_t p_Actor) {
+        PerceiveFor(g_PerceiveAfter, p_Sensor, p_Actor, false);
     }
 
     void __fastcall OnCopyToHud(uintptr_t p_Sensor) {
@@ -386,8 +507,27 @@ void Heroes::Update() {
 
 std::string Heroes::Describe() {
     char s_Text[512];
-    int s_Length = snprintf(s_Text, sizeof(s_Text), "role %d passes %d sent %d received %d copied %d;", Role(), g_Passes, g_Sent, g_ReceivedCount,
-                            g_Copied);
+    int s_Focus[4] = {};
+    {
+        std::lock_guard s_Lock(g_FocusMutex);
+        for (const auto& [s_Actor, s_Slot] : g_Focus) {
+            if (s_Slot >= 0 && s_Slot < 4) {
+                ++s_Focus[s_Slot];
+            }
+        }
+    }
+    int s_Length = snprintf(s_Text, sizeof(s_Text), "role %d passes %d sent %d received %d copied %d; NPCs focused on 0..3: %d %d %d %d;", Role(),
+                            g_Passes, g_Sent, g_ReceivedCount, g_Copied, s_Focus[0], s_Focus[1], s_Focus[2], s_Focus[3]);
+    {
+        std::lock_guard s_Lock(g_FocusMutex);
+        for (const auto& [s_Actor, s_Slot] : g_Focus) {
+            const float s_Attention = Attention(s_Actor);
+            if (s_Slot != Players::LocalMultiplayerSlot() && s_Attention > 0.f && s_Length < 400) {
+                s_Length += snprintf(s_Text + s_Length, sizeof(s_Text) - s_Length, " npc %llx->%d attention %.2f;",
+                                     static_cast<unsigned long long>(s_Actor), s_Slot, s_Attention);
+            }
+        }
+    }
     for (int i = 0; i < 4; ++i) {
         uint8_t s_Trespassing = 0;
         if (g_Sensors[i].m_Built && Memory::Read(g_Sensors[i].m_Words[1] + 0x6C, s_Trespassing)) {

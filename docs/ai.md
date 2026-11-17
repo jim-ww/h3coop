@@ -143,6 +143,20 @@ hero state; the client sets them in its own hero's set for 0.3 s each update
 shows trespassing in restricted areas and clears outside, the host's is
 unaffected.
 
+### NPC focus (step 2, in progress)
+
+`Heroes.cpp` gives each NPC a focus player: it keeps its focus while its
+knowledge record has attention (`actor+0x2E8` vf `0xA0`, `+0x64`), otherwise
+takes the nearest player. The per-NPC perception (`0x1404201A0`,
+`0x1404228B0`) runs for that player's sensor, as that player. Live: NPCs near
+the client focus on it, but get no attention: whether an NPC can see "the
+hero" comes from the visibility sensor (`ZActorManager+0x10700`, update
+`0x14042CBB0`), which takes the local player's perceptible id (hero interface
+`0x144628D48` vf `0x28`, stored at `+0x1A8`) and runs its sight steps
+(`0x14042DCD0`, `0x14042E400`, `0x14042CF50`, `0x14042FEF0`, `0x14042FD60`,
+`0x14042DC40`, `0x14042D710`, then batched raycasts through the collision
+manager). Next: sight per player.
+
 The trespassing situation UI below is a different indicator: `ZTrespassingUIEntity`
 (`0x1401F99D0`) looks for an active trespassing situation (type 7 in the
 situation list `DAT_143154B30`) and checks its hero's condition `0x14` and
