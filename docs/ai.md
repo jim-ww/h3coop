@@ -155,7 +155,20 @@ hero" comes from the visibility sensor (`ZActorManager+0x10700`, update
 `0x144628D48` vf `0x28`, stored at `+0x1A8`) and runs its sight steps
 (`0x14042DCD0`, `0x14042E400`, `0x14042CF50`, `0x14042FEF0`, `0x14042FD60`,
 `0x14042DC40`, `0x14042D710`, then batched raycasts through the collision
-manager). Next: sight per player.
+manager). Running that whole update a second time per frame (as the client)
+crashed the host: it leaves the sensor half updated. Not again.
+
+Sight facts (live, `perceptibles` command): every character has a
+perceptible id (hero interface `0x144628D48` vf `0x28`; host 5308418, client
+5177346 in one run). The registry `DAT_1430CBC80` (+0x38 list: groups with a
+range into an array of 0x10-byte entries, id at +0xC) holds rays for every
+perceptible, and the client's Hitman is in it (10 entries): rays from NPCs to
+the client are cast. Only the hero's entry is special-cased
+(`0x14042D710` skips its rays when `0x1404301E0`/`0x140430500` pass), and the
+results for "the hero" are read back through the hero id (+0x1A8) in the
+result steps (`0x14042DCD0`, `0x14042E400`). Next: how those steps turn
+results into the hero's visibility, and how to give the client's id the same
+treatment without a second update.
 
 The trespassing situation UI below is a different indicator: `ZTrespassingUIEntity`
 (`0x1401F99D0`) looks for an active trespassing situation (type 7 in the
