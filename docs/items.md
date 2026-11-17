@@ -40,6 +40,51 @@ open questions at the end. See `replication.md` for replica ownership and
   AimHorizontal, ReloadSpeedCoef, State_FullBody, State_RightHand,
   State_LeftHand, CharacterBodyType, Sneaking.
 
+## Who changes items (code map)
+
+Every inventory change goes through a few functions; their callers (one
+`xrefs` run over all of them) group into:
+
+- Hero item actions (`ZHeroItemAction`, a level/template entity): its pins
+  do the hero's item work. `df1c3780`: add to inventory and equip
+  (`Inventory_Add` + `Inventory_Equip`), the pickup into the hand.
+  `80d7ed31`: remove from hand. `b3f7bfe7`: `ZWorldInventory::DestroyItem`.
+  `b5dc7cc9` / `3649518a`: place the item in the world (world matrices).
+  `DetachAndReleaseItem`. None look up "the local player"; they act on the
+  hero at `+0x20` (a `ZHitman5`), which is a property from the template.
+  `ZHeroItemAttachment::pin_Attach` / `pin_Detach` attach items to the hero.
+- Hitman pickup state (`ZStatePickup`): entered with a pickup action request
+  (types 10 right hand, 11 left hand) holding the item `{ref, IItem}`; stores
+  it as the inventory's pending pickup (`inventory+0x2D8/+0x2E0`), plays the
+  animation, then on completion (vf18) either calls
+  `ZHitman5_PutItemInHand` or fires the animation event `PICKUP_R` /
+  `PICKUP_L`.
+- Drops: `Inventory_DropItems` has ~22 callers (animation event, throw,
+  place, holster code, lambdas); the animation path is
+  `Inventory_OnDropAnimEvent_maybe`.
+- Creation: `CreateItem` (loadouts, the inventory replica's stand-ins) and
+  `ZWorldInventory::RequestNewItem (repId, callback, entityId, loading,
+  parent, creator)` (item spawners, NPC inventories); destruction:
+  `ZWorldInventory::DestroyItem` (hero item action, NPC death, consumers).
+- `ZAttachmentHandler::Attach` (`0x140E1D050`) is only called by the item
+  replica; the hero's own pickups attach through `ZHeroItemAttachment`.
+
+## The model (what each machine does)
+
+1. A world action (pickup, put away, take out the rifle) is performed on the
+   host and broadcast; every machine executes it (`0x2C`).
+2. Its pins drive `ZHeroItemAction` / `ZHeroItemAttachment`, which change
+   the inventory of their template's hero.
+3. The host's item replica then sends the item's attached bit, slot, holder
+   and transform; clients apply holder and transform but not the attachment
+   for Hitmen.
+4. The inventory replica sends only the right-hand item id; clients create a
+   local stand-in for other players' Hitmen.
+
+If the template's hero is "the local Hitman" (to check), step 2 runs on each
+machine's own Hitman: the host's pickup or rifle put-down also happens to the
+client's Hitman, which is what we see.
+
 ## Flows seen live
 
 - Host drops its item: host detaches it (handler at `inventory+0x50`) and it
