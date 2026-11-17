@@ -55,9 +55,22 @@ About 40 functions check single bits; the ones we know:
 | 43 | `INTERACTION_SUBACTION_EXECUTE_RESOLVE` | the host answers requests (`0x2B`) |
 | 44 | `INTERACTION_SUBACTION_EXECUTE_SIGNAL_RESOLVE` | the host broadcasts each executed subaction (`0x2C`: player id, subaction entity path); clients execute it for that player (`0x14035f350` → `ZSubaction::Execute`) |
 
-Doors (`ZHM5SingleDoor2`) have no network code: they open through their door
-action's subaction, so on clients they only open if 44 is on. Next step: read
-the sniper mode's set live and turn on 44 (and others) from CoopCore.
+The sniper mode enables 1 to 14, 16 to 47 and 49 (read live), so all of the
+synchronous systems are on.
+
+## Doors
+
+`ZHM5SingleDoor2::Open (door, {opener, iface}*, flip, computeSwing)` and
+`Close (door, {ref, iface}*)` take every door change; double doors call them
+per leaf. Flags at `[door+0x238]+8` (bit `0x4` open, `0x2` collision
+opened), `+0x344` direction state, `+0x26C` swing (its sign is the side;
+computed from the opener when `computeSwing` is set). The door manager
+(`DAT_1429A0258`, TArray at `+8` of `{door*, flags}`) lists every door and
+updates the active ones each frame (`0x1401B6D30`), closing them on a timer
+unless the local player stands in them. Every machine ran all of this, so
+doors drifted apart. `Doors.cpp`: the host announces each change (message 3:
+path key, open, `+0x344`, `+0x26C`); clients drop their own calls and apply
+the host's. Lock state is not synced yet.
 
 ## Hitman update
 

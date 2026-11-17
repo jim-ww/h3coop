@@ -20,7 +20,7 @@ Legend: ok, broken, ? (not tested yet).
 | holding the rifle | broken | hands or stance look wrong |
 | pick up items | partly | level items ok; after the host picks an item up the client cannot (see replication.md, Items) |
 | drop items | partly | a client's drop shows on the host and both can pick it up; a host's re-picked item shows no model in its hand on the client |
-| interact (doors, objects) | partly | prompts work; a door opened by either player lets the client through but stays drawn closed on the client; a door locked on one side and opened from the other stays locked |
+| interact (doors, objects) | partly | prompts work; doors open, close and swing the same way on both (host-authoritative, `Doors.cpp`); lock state not synced yet |
 | hide in containers | ok | each player hides and gets out on both screens; the other player's stray get-out prompt is refused |
 | disguise | broken | |
 | melee: subdue, kill | broken | |
@@ -39,7 +39,7 @@ Legend: ok, broken, ? (not tested yet).
 | distract by shooting | broken | |
 | alarms, cameras, guards searching | ? | |
 | bodies found | ? | |
-| doors opened by the other player | partly | see interact |
+| doors opened by the other player | ok | lock state not synced yet |
 | objectives, mission end, scoring | ? | |
 
 ## Likely causes

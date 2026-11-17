@@ -52,6 +52,31 @@ Order of messages matters: on a client, replicated entity state can arrive
 before the message saying who acted, so timing heuristics have to look at
 what the local player did, not at the last message.
 
+## Worked example: doors
+
+The pattern that fixed doors in one test, and should fit any world object
+whose state differs between machines:
+
+1. Read the code first. Find the one or two functions every change of that
+   state goes through (`ZHM5SingleDoor2::Open` / `Close`: the door's pins,
+   actions and per-frame update all end there). Batch-decompile their callers
+   (`query.sh decompile a b c ...`, one Ghidra start).
+2. Hook those functions in both games with `hook` and do the action once.
+   The call stacks show who calls them on each machine. Doors: the client
+   did call `Open`, through the action broadcast and network pin signals, but
+   its own update closed it again ("close unless the local player stands in
+   it"), and NPCs opened doors on one machine only.
+3. Compare the state in both games (`door`, `doors`, `items`: small commands
+   that print the fields). Doors: flags `0x87` open on the host, `0x80`
+   closed on the client.
+4. Make the host the only truth. Host: after the change function runs, send
+   our message (`Net::Send`, entity path key from `Entities::Key`, plus every
+   field the function reads, here the swing side at `+0x26C`). Clients: skip
+   their own calls to that function and call it with the host's values. Find
+   the object by key from a list the game keeps (the door manager).
+5. If a detail differs (the swing side), read the function again for what it
+   computes from local data and send that value too.
+
 Log lines from CoopCore go to `Retail/ZHMModLoader.log` (host) and
 `p2/ZHMModLoader.log` (second game); add temporary `Logger::Info` lines with
 a common prefix and grep both. Watchpoints and hooks that log call stacks

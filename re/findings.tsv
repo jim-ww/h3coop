@@ -69,3 +69,7 @@
 0x140114670	function	ZGameModeSniper::ActivateNetSystems	vf5: saves g_NetFeatureMask and installs the mode's own (entity +0x30/+0x38, from its template).
 0x1401146b0	function	ZGameModeSniper::RestoreNetSystems_maybe	vf6: restores the saved g_NetFeatureMask.
 0x14101a730	function	ZPinSignalSyncVector3::pin_Signal	Level-placed pin sync: sends message 0x16 (PIN_SIGNAL_RPC) when that system is enabled.
+0x1401b6100	function	DoorManager_Update	Walks every door ({door*, flags} list at [DAT_1429a0258]+8) and updates active ones.
+0x1401b6d30	function	ZHM5SingleDoor2::UpdateActive	Per-frame door update: opens/closes by flags, auto-closes on a timer unless the local player (GUID loop) stands in the door.
+0x1401b7c10	function	ZHM5SingleDoor2::ComputeSwing	(door, opener, &+0x344): the swing at +0x26c, whose sign is the side the door opens to.
+0x1429a0258	data	g_DoorManager	+8 TArray of {door*, flags byte} for every door.
