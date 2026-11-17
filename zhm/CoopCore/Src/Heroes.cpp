@@ -118,6 +118,9 @@ namespace {
     std::mutex g_Mutex;
     std::vector<uint8_t> g_Received;
     std::vector<int32_t> g_ReceivedConditions;
+
+    std::mutex g_FocusMutex;
+    std::map<uintptr_t, int> g_Focus; // actor, player slot (see ChooseFocus)
     int g_Passes = 0, g_Sent = 0, g_ReceivedCount = 0, g_Copied = 0;
 
     uintptr_t Game() {
@@ -132,6 +135,37 @@ namespace {
             return 0;
         }
         return s_Role;
+    }
+
+    // Everything above belongs to one level: the game makes a new hitman
+    // sensor (and new condition sets, hero states, zones) per level. Drops
+    // it all when the actor manager's hitman sensor is a different one.
+    uintptr_t g_Level[3] = {}; // the hitman sensor, its condition set and hero state
+
+    void ForgetLevel() {
+        for (auto& s_Sensor : g_Sensors) {
+            s_Sensor = Sensor {};
+        }
+        {
+            std::lock_guard s_Lock(g_FocusMutex);
+            g_Focus.clear();
+        }
+        std::lock_guard s_Lock(g_Mutex);
+        g_Received.clear();
+        g_ReceivedConditions.clear();
+    }
+
+    // False while there is no level; forgets the last one when it changed.
+    bool CheckLevel() {
+        uintptr_t s_Level[3] = {};
+        if (Memory::Read(Game() + c_HitmanSensorFieldRva, s_Level[0]) && s_Level[0]) {
+            Memory::Read(s_Level[0], s_Level + 1, sizeof(uintptr_t) * 2);
+        }
+        if (memcmp(s_Level, g_Level, sizeof(s_Level)) != 0) {
+            ForgetLevel();
+            memcpy(g_Level, s_Level, sizeof(s_Level));
+        }
+        return s_Level[0] && s_Level[1] && s_Level[2];
     }
 
     uintptr_t SensorOf(int p_Slot) {
@@ -269,7 +303,7 @@ namespace {
 
     void __fastcall OnUpdate(uintptr_t p_Sensor) {
         g_Update(p_Sensor);
-        if (t_HeroPass || Role() != 1) {
+        if (t_HeroPass || Role() != 1 || !CheckLevel()) {
             return;
         }
 
@@ -312,8 +346,6 @@ namespace {
     // it keeps its focus while it has attention on them, otherwise takes the
     // nearest player. An NPC focused on another player perceives with that
     // player's sensor, as that player.
-    std::mutex g_FocusMutex;
-    std::map<uintptr_t, int> g_Focus; // actor, player slot
 
     bool PositionOf(void* p_Spatial, float (&p_Out)[3]) {
         __try {
@@ -399,7 +431,7 @@ namespace {
     // Runs one of the two perception steps for the NPC's focus.
     void PerceiveFor(Perceive_t p_Function, uintptr_t p_Sensor, uintptr_t p_Entry, bool p_Choose) {
         uintptr_t s_Actor = 0;
-        if (t_HeroPass || Role() != 1 || !Memory::Read(p_Entry + 8, s_Actor) || !s_Actor) {
+        if (t_HeroPass || Role() != 1 || !CheckLevel() || !Memory::Read(p_Entry + 8, s_Actor) || !s_Actor) {
             if (!t_HeroPass) {
                 p_Function(p_Sensor, p_Entry);
             }
@@ -462,7 +494,7 @@ namespace {
 }
 
 void Heroes::Update() {
-    if (Role() != 2) {
+    if (Role() != 2 || !CheckLevel()) {
         return;
     }
 
