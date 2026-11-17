@@ -30,13 +30,26 @@ what a proper fix has to change.
   `0x1411416C0`), which CoopCore already hooks (`Actions.cpp`: it returns the
   acting player's GUID while an action runs as that player).
 
+## The hitman sensor
+
+`ZActorManager` (SDK `ZActor.h`) owns shared sensors that process every NPC
+together: visibility `+0x10700`, sound `+0x10708`, hitman `+0x10710`,
+dead body, disguise and more. The hitman sensor (constructor `0x14041C7D0`,
+0x18 bytes) holds the hero state at `+0x8` (0x530 bytes). Its update
+(`0x14041C980`, called from the actor manager's frame update `0x14016FCC0`)
+is the AI update above: it gathers the hero into that state, then runs each
+NPC's perception of the hero (`0x1404201A0`, then `0x1404228B0`) for 75 to
+100 NPCs a frame in rotation (`DAT_144639A28`, actor list `DAT_1430D7BA8`).
+So the whole AI has one "Hitman": one sensor, one hero state, and per NPC one
+set of perception results about it.
+
 ## Direction
 
 The AI needs a hero per computation instead of one per machine:
 
-1. Hero data per player: run the hero-gathering steps once per player with
-   that player as "the local player" (GetMyGUID returning their GUID) and
-   keep one hero state per player.
+1. Hero data per player: a hero state per player (the game's own
+   constructor `0x14041C7D0`), filled by running the hero-gathering steps
+   with that player as "the local player" (GetMyGUID returning their GUID).
 2. Per NPC: decide which player the NPC is dealing with, then run its update
    with that player's hero state in place and that player as the local
    player.
