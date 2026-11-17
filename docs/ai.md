@@ -110,8 +110,19 @@ volumes; they reference the hero through hero reference entities
 the host's Hitman ever holds area keywords. The client's Hitman holds only
 its base keywords (same four hashes as the host's outside).
 
-So the single hero reaches into level logic: area volumes, keyword grants
-and other hero-referencing entities. That is the next layer to map.
+Correction after live checks: area membership is not in the hero's keyword
+set (it stays at four keywords inside and out). The disguise sensor's zone
+list (+0x20) holds the enabled `ZDisguiseZoneEntity`s; zones are enabled and
+disabled through their pins (`pin_Enable` `0x1401DFF20`, `pin_Disable`
+`0x1401DFFB0`). Volumes: `ZVolumeTriggerManager` (`DAT_142FEBE80`,
+update `0x1403253A0`) keeps listeners (`+0x230`) and their inside state
+(`+0x218`, 0x50 entries, now/before at +0x14/+0x15); a listener names its
+volumes and a category of entities to detect (+0x80.., set up in
+`0x1405680D0`). Live: listeners change state when only the client moves, so
+volumes see the client's Hitman. No `ZHeroReferenceSpatial` is active in the
+Final Test (`herorefs`). Next: which pins the client's volume events reach,
+and why its zones do not count (CoopCore commands `volumes`, `herorefs`,
+`areas`, `situations`, `heroes`).
 
 The HUD's trespass warning is not that state: `ZTrespassingUIEntity`
 (`0x1401F99D0`) looks for an active trespassing situation (type 7 in the
