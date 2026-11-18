@@ -22,7 +22,7 @@ Legend: ok, broken, ? (not tested yet).
 | drop items | partly | a client's drop shows on the host and both can pick it up; a host's re-picked item shows no model in its hand on the client |
 | interact (doors, objects) | partly | prompts work; doors open, close and swing the same way on both (host-authoritative, `Doors.cpp`); lock state: host-authoritative since 2026-11-18, not tested live |
 | hide in containers | ok | each player hides and gets out on both screens; the other player's stray get-out prompt is refused |
-| disguise | broken | |
+| disguise | built, not tested | `ZHeroOutfitModifier`'s pins changed the outfit of their template hero (the scene's one Hitman); they now act on the pin actor's Hitman (`Actions.cpp`). Its "outfit changed" timer still goes to the local hero state |
 | melee: subdue, kill | broken | |
 | drag, dump bodies | ? | |
 | throw items | ? | |

@@ -161,6 +161,13 @@ How CoopCore makes them act for the right player (`Actions.cpp`):
   closet someone else hides in) are refused in the request function, before
   anything is sent; refusing later still broadcasts `0x2B`.
 
+Outfits: `ZHeroOutfitModifier` (pin `0x58f18a91` at `0x140626ED0` drops the
+hero's outfit as a bundle and calls `ZHitman5::SetOutfit` (`0x1402F2D20`);
+pin `0x26fc050f` at `0x1406270A0` reads the hero's outfit) acts on its
+template property hero (`TEntityRef<ZHitman5>`: entity +0x18, pointer +0x20),
+the scene's one Hitman. CoopCore swaps in the pin actor's Hitman for both
+pins (`Actions.cpp`), as for the closets.
+
 ## Items
 
 `ZItemReplicator` (host authority) carries an item's inventory flag, slot,
