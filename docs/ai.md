@@ -56,12 +56,18 @@ should build, a situation should start); client shoots near NPCs (they should
 focus the client). `heroes` shows how many NPCs focus each player and how many
 of them see their focus.
 
-Next: the disguise sensor's NPC batch (`ZDisguiseSensor::Update_maybe`)
-still judges every NPC against the local player's disguise state: it sets
-`AISET_HMTrespassing` (`0x8C`) inline from the sensor's in-area flags and runs
-the enforcer check (`0x1405AE980`) against its keyword set. NPCs focused on
-another player need that player's state there. See Knowledge, "What is still
-single-hero".
+- disguise: the disguise sensor's NPC batch (`ZDisguiseSensor::Update_maybe`)
+  sets `AISET_HMTrespassing` (`0x8C`) inline from the sensor's in-area flags
+  and runs the enforcer check (`0x1405AE980`) against its outfit keyword
+  set. The batch loop's first call for each NPC (IHumanBody vf17,
+  `ZActor+0x358`, vtable `0x141D67B08` slot 0x88, returning to
+  `0x1405AD774`) is patched to load that NPC's focus player's disguise
+  fields, zones and keyword set (area pass as them); the enforcer check runs
+  as that player; the local state is back before the cycle's own area pass
+  and after the update. Each switch costs one area pass.
+
+Next: test all of it live (`heroes` counts behaviour runs, situation updates
+and disguise loads per player).
 
 Debug commands (CoopCore, `zhm/cmd.sh`): `heroes`, `nearactors <slot>`,
 `nearnpc`, `situations`, `zones`, `herokeywords`, `keywords <slot>`,
@@ -330,7 +336,7 @@ the same time on job threads would see them; the per-actor job seen so far
   situation updates per situation (as the player most members focus on).
   A situation is one entity per type and area: two players trespassing in
   the same area share one, which then follows one of them.
-- The disguise sensor's NPC batch (see Status, Next).
+- The client's "being watched" HUD value (below).
   What the code shows so far (2026-11-18):
   - Situations are level entities (`ZTrespassingSituation`,
     `ZStandOffSituation`, `ZArrestSituation`, ... constructors at
