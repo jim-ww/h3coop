@@ -282,6 +282,21 @@ them at +0x48 (a held reference keeps that relation alive, as +0x48 does).
   created for that player. Needs: the situation manager update and the
   per-actor behaviour update entries, and which situation types are made
   per hero.
+  What the code shows so far (2026-11-18):
+  - Situations are level entities (`ZTrespassingSituation`,
+    `ZStandOffSituation`, `ZArrestSituation`, ... constructors at
+    `0x140619320`..`0x1406199B0`), one per type and brick, not one per
+    hero. Active ones are listed in `DAT_143154B30` (count `DAT_143154E10`,
+    type +0x28, done +0x1448); about 40 functions read that list, and the
+    actor manager's frame update looks types 0x15, 9 and 8 up in it.
+  - `ZTrespassingSituation::vf34` (`0x140604690`, its update) reads the hero
+    node from `*0x1430DF5B0` (conditions `0x14` trespassing, `0x89`,
+    `0x8D`) and does its own local player lookup; +0x20 is its group (member
+    list at +0x38, count +0x1038), not a hero. The earlier reading of +0x20
+    as the situation's Hitman needs rechecking.
+  - So one situation instance serves one hero at a time. Two players
+    trespassing in front of different guards need two instances; running a
+    single instance as different players would mix their state.
 - The client's "being watched" HUD value (visibility sensor +0x200) is only
   computed for the host.
 - `ZKnowledge` attention is one per NPC: a focus switch keeps it (focus only
