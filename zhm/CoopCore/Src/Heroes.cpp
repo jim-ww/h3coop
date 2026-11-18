@@ -767,6 +767,160 @@ namespace {
         return s_Call.m_Result;
     }
 
+    // Situations (trespassing, combat, arrest, ...) are level entities, one
+    // per type and area, each judging "the Hitman" in its update. The
+    // situation manager (0x140141440, ZActorManager+0x10FB0) updates every
+    // situation group in its list (+0x74CE0, count +0x74FC0; the situation
+    // at group+8) through the situation's vtable slot 0x110. A group's
+    // members are records at +0x38 (count +0x1038) holding the member
+    // actor's entity at +0x80. A situation runs as the player most of its
+    // members focus on, fixed from its first update with members until it
+    // leaves the list, so its state stays about one player. Slot 0x110 of
+    // each situation class is pointed at OnSituationUpdate when first seen.
+    constexpr uintptr_t c_SituationManagerUpdateRva = 0x141440;
+    constexpr uint32_t c_SituationList = 0x74CE0, c_SituationCount = 0x74FC0, c_SituationUpdateSlot = 0x110;
+
+    using SituationUpdate_t = void(__fastcall*)(uintptr_t p_Situation, uintptr_t p_Context);
+    using SituationManagerUpdate_t = void(__fastcall*)(uintptr_t p_Manager, uintptr_t p_Context);
+    SituationManagerUpdate_t g_SituationManagerUpdate = nullptr;
+    std::map<uintptr_t, SituationUpdate_t> g_SituationUpdates; // vtable, its slot 0x110
+    std::map<uintptr_t, int> g_SituationOwners; // situation, player slot
+    std::map<uintptr_t, uintptr_t> g_ActorByEntity; // entity, actor (this tick)
+    std::atomic<int> g_SituationRuns { 0 };
+
+    void __fastcall OnSituationUpdate(uintptr_t p_Situation, uintptr_t p_Context);
+
+    int SituationOwner(uintptr_t p_Situation) {
+        const auto s_Known = g_SituationOwners.find(p_Situation);
+        if (s_Known != g_SituationOwners.end()) {
+            return s_Known->second;
+        }
+        uintptr_t s_Group = 0;
+        uint32_t s_Count = 0;
+        if (!Memory::Read(p_Situation + 0x20, s_Group) || !s_Group || !Memory::Read(s_Group + 0x1038, s_Count) || !s_Count) {
+            return -1; // no members yet: undecided
+        }
+        int s_Votes[4] = {};
+        for (uint32_t i = 0; i < s_Count && i < 512; ++i) {
+            uintptr_t s_Member = 0, s_Entity = 0;
+            if (!Memory::Read(s_Group + 0x38 + i * 8, s_Member) || !s_Member || !Memory::Read(s_Member + 0x80, s_Entity)) {
+                continue;
+            }
+            const auto s_Actor = g_ActorByEntity.find(s_Entity);
+            if (s_Actor != g_ActorByEntity.end()) {
+                const int s_Focus = FocusOf(s_Actor->second);
+                if (s_Focus >= 0 && s_Focus < 4) {
+                    ++s_Votes[s_Focus];
+                }
+            }
+        }
+        int s_Owner = Players::LocalMultiplayerSlot();
+        for (int i = 0; i < 4; ++i) {
+            if (s_Votes[i] > (s_Owner >= 0 && s_Owner < 4 ? s_Votes[s_Owner] : 0)) {
+                s_Owner = i;
+            }
+        }
+        g_SituationOwners[p_Situation] = s_Owner;
+        return s_Owner;
+    }
+
+    struct SituationCall {
+        SituationUpdate_t m_Update;
+        uintptr_t m_Situation;
+        uintptr_t m_Context;
+    };
+
+    void RunSituation(void* p_Call) {
+        const auto& s_Call = *static_cast<SituationCall*>(p_Call);
+        s_Call.m_Update(s_Call.m_Situation, s_Call.m_Context);
+    }
+
+    // Swaps only the hero (sensor field) and GUID: a situation has no
+    // ZKnowledge of its own.
+    void RunSituationSwapped(void* p_Call) {
+        const auto& s_Call = *static_cast<FocusCall*>(p_Call);
+        uintptr_t s_HostSensor = 0;
+        if (!Memory::Read(Game() + c_HitmanSensorFieldRva, s_HostSensor) || !s_HostSensor) {
+            return;
+        }
+        Memory::Write(Game() + c_HitmanSensorFieldRva, &s_Call.m_Sensor, sizeof(uintptr_t));
+        t_AsFocus = true;
+        __try {
+            s_Call.m_Call(s_Call.m_Context);
+        }
+        __finally {
+            t_AsFocus = false;
+            Memory::Write(Game() + c_HitmanSensorFieldRva, &s_HostSensor, sizeof(uintptr_t));
+        }
+    }
+
+    void __fastcall OnSituationUpdate(uintptr_t p_Situation, uintptr_t p_Context) {
+        uintptr_t s_Vtable = 0;
+        Memory::Read(p_Situation, s_Vtable);
+        const auto s_Original = g_SituationUpdates.find(s_Vtable);
+        if (s_Original == g_SituationUpdates.end()) {
+            return; // cannot happen: only patched vtables lead here
+        }
+        const int s_Owner = t_AsFocus || Role() != 1 ? -1 : SituationOwner(p_Situation);
+        if (s_Owner < 0 || s_Owner >= 4 || s_Owner == Players::LocalMultiplayerSlot() || !g_Sensors[s_Owner].m_Built) {
+            s_Original->second(p_Situation, p_Context);
+            return;
+        }
+        SituationCall s_Situation { s_Original->second, p_Situation, p_Context };
+        FocusCall s_Call { &RunSituation, &s_Situation, reinterpret_cast<uintptr_t>(g_Sensors[s_Owner].m_Words), 0, 0 };
+        Actions::RunAsPlayer(s_Owner, &RunSituationSwapped, &s_Call);
+        ++g_SituationRuns;
+    }
+
+    // Points slot 0x110 of every situation class in the list at
+    // OnSituationUpdate, and forgets owners of situations that left it.
+    void PrepareSituations(uintptr_t p_Manager) {
+        int32_t s_Count = 0;
+        Memory::Read(p_Manager + c_SituationCount, s_Count);
+        std::map<uintptr_t, int> s_Owners;
+        for (int32_t i = 0; i < s_Count && i < 92; ++i) {
+            uintptr_t s_Group = 0, s_Situation = 0, s_Vtable = 0;
+            if (!Memory::Read(p_Manager + c_SituationList + i * 8, s_Group) || !s_Group || !Memory::Read(s_Group + 8, s_Situation) ||
+                !s_Situation || !Memory::Read(s_Situation, s_Vtable) || !s_Vtable) {
+                continue;
+            }
+            const auto s_Owner = g_SituationOwners.find(s_Situation);
+            if (s_Owner != g_SituationOwners.end()) {
+                s_Owners.insert(*s_Owner);
+            }
+            if (g_SituationUpdates.count(s_Vtable)) {
+                continue;
+            }
+            uintptr_t s_Update = 0;
+            Memory::Read(s_Vtable + c_SituationUpdateSlot, s_Update);
+            if (!s_Update || s_Update == reinterpret_cast<uintptr_t>(&OnSituationUpdate)) {
+                continue;
+            }
+            DWORD s_Protect;
+            const auto s_Slot = reinterpret_cast<void*>(s_Vtable + c_SituationUpdateSlot);
+            if (VirtualProtect(s_Slot, sizeof(uintptr_t), PAGE_READWRITE, &s_Protect)) {
+                g_SituationUpdates[s_Vtable] = reinterpret_cast<SituationUpdate_t>(s_Update);
+                *static_cast<uintptr_t*>(s_Slot) = reinterpret_cast<uintptr_t>(&OnSituationUpdate);
+                VirtualProtect(s_Slot, sizeof(uintptr_t), s_Protect, &s_Protect);
+            }
+        }
+        g_SituationOwners.swap(s_Owners);
+
+        g_ActorByEntity.clear();
+        if (Globals::ActorManager) {
+            for (const auto& s_Ref : Globals::ActorManager->m_activatedActors) {
+                g_ActorByEntity[reinterpret_cast<uintptr_t>(s_Ref.m_entityRef.m_pObj)] = reinterpret_cast<uintptr_t>(s_Ref.m_pInterfaceRef);
+            }
+        }
+    }
+
+    void __fastcall OnSituationManagerUpdate(uintptr_t p_Manager, uintptr_t p_Context) {
+        if (Role() == 1 && CheckLevel()) {
+            PrepareSituations(p_Manager);
+        }
+        g_SituationManagerUpdate(p_Manager, p_Context);
+    }
+
     void __fastcall OnCopyToHud(uintptr_t p_Sensor) {
         if (!t_HeroPass) {
             g_CopyToHud(p_Sensor);
@@ -1149,9 +1303,9 @@ std::string Heroes::Describe() {
     }
     int s_Length = snprintf(s_Text, sizeof(s_Text),
                             "role %d passes %d sent %d received %d copied %d; NPCs focused on 0..3: %d %d %d %d, seeing their focus: %d %d %d %d, "
-                            "relations held %zu, behaviour runs as another player %d;",
+                            "relations held %zu, behaviour runs as another player %d, situation updates %d;",
                             Role(), g_Passes, g_Sent, g_ReceivedCount, g_Copied, s_Focus[0], s_Focus[1], s_Focus[2], s_Focus[3], s_Seeing[0],
-                            s_Seeing[1], s_Seeing[2], s_Seeing[3], s_Relations, g_BehaviorRuns.load());
+                            s_Seeing[1], s_Seeing[2], s_Seeing[3], s_Relations, g_BehaviorRuns.load(), g_SituationRuns.load());
     {
         std::lock_guard s_Lock(g_FocusMutex);
         for (const auto& [s_Actor, s_Slot] : g_Focus) {
@@ -1174,6 +1328,19 @@ std::string Heroes::Describe() {
     return s_Text;
 }
 
+void Heroes::Uninstall() {
+    // Situation vtables are patched directly, not through MinHook.
+    for (const auto& [s_Vtable, s_Update] : g_SituationUpdates) {
+        DWORD s_Protect;
+        const auto s_Slot = reinterpret_cast<void*>(s_Vtable + c_SituationUpdateSlot);
+        if (VirtualProtect(s_Slot, sizeof(uintptr_t), PAGE_READWRITE, &s_Protect)) {
+            *static_cast<uintptr_t*>(s_Slot) = reinterpret_cast<uintptr_t>(s_Update);
+            VirtualProtect(s_Slot, sizeof(uintptr_t), s_Protect, &s_Protect);
+        }
+    }
+    g_SituationUpdates.clear();
+}
+
 void Heroes::Install() {
     Net::Listen(c_HeroMessage, &OnHeroMessage);
 
@@ -1190,6 +1357,7 @@ void Heroes::Install() {
              std::tuple { c_CopyToHudRva, reinterpret_cast<void*>(&OnCopyToHud), reinterpret_cast<void**>(&g_CopyToHud) },
              std::tuple { c_CoverStepRva, reinterpret_cast<void*>(&OnCoverStep), reinterpret_cast<void**>(&g_CoverStep) },
              std::tuple { c_EvaluateActorRva, reinterpret_cast<void*>(&OnEvaluateActor), reinterpret_cast<void**>(&g_EvaluateActor) },
+             std::tuple { c_SituationManagerUpdateRva, reinterpret_cast<void*>(&OnSituationManagerUpdate), reinterpret_cast<void**>(&g_SituationManagerUpdate) },
              std::tuple { c_FiberResumeRva, reinterpret_cast<void*>(&OnFiberResume), reinterpret_cast<void**>(&g_FiberResume) },
              std::tuple { c_RayStepRva, reinterpret_cast<void*>(&OnRayStep), reinterpret_cast<void**>(&g_RayStepOriginal) },
          }) {

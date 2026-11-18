@@ -8,6 +8,10 @@ namespace Heroes {
     // each to its player. Client: shows its own in the HUD.
     void Install();
 
+    // Undoes what Install does outside MinHook. Call on unload, after the
+    // hooks are disabled.
+    void Uninstall();
+
     // Client: copies the received hero state into the HUD's game state. Call
     // each frame on the main thread.
     void Update();

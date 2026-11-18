@@ -99,6 +99,7 @@ COOP_EXPORT void CoopCore_Unload() {
     Watch::Stop();
     Net::Stop();
     MH_DisableHook(MH_ALL_HOOKS);
+    Heroes::Uninstall();
     CrashLog::Uninstall();
     LobbyJoin::SetHost(nullptr);
     Log("[CoopProbe] core unloaded");
