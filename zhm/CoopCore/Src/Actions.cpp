@@ -43,6 +43,16 @@ namespace {
     constexpr uintptr_t c_PerformRva = 0x1C4400;
     constexpr uintptr_t c_ClosetHideRva = 0x4F9090;
     constexpr uintptr_t c_ClosetLeaveRva = 0x4F91E0;
+    // HITMAN3.exe 3.290.1: ZHeroOutfitModifier changes "its hero's" outfit:
+    // pin 0x58f18a91 (0x140626ED0) drops the hero's outfit as a bundle and
+    // puts the new one on (ZHitman5::SetOutfit), pin 0x26fc050f
+    // (0x1406270A0) reads the hero's current outfit. The hero is a template
+    // property (TEntityRef<ZHitman5>: entity +0x18, ZHitman5* +0x20) that
+    // points at the scene's one Hitman, so a client's disguise action
+    // changed the host's outfit. The pins act on the player the action was
+    // for instead, like the closet pins.
+    constexpr uintptr_t c_OutfitApplyRva = 0x626ED0;
+    constexpr uintptr_t c_OutfitReadRva = 0x6270A0;
     constexpr ULONGLONG c_ActorMemoryMs = 15000;
     constexpr ULONGLONG c_RequestMemoryMs = 6000;
 
@@ -238,6 +248,37 @@ namespace {
         RunAsPinActor(g_ClosetLeave, p_Closet, p_Data);
     }
 
+    Pin_t g_OutfitApply = nullptr;
+    Pin_t g_OutfitRead = nullptr;
+
+    // Runs an outfit modifier pin with the pin actor's Hitman as its hero.
+    void RunAsOutfitHero(Pin_t p_Pin, void* p_Modifier, void* p_Data) {
+        const int s_Slot = PinActor();
+        auto* s_Hero = reinterpret_cast<void**>(static_cast<uint8_t*>(p_Modifier) + 0x18);
+        void* const s_Original[2] = { s_Hero[0], s_Hero[1] };
+        void* const s_Hitman = s_Slot >= 0 ? Players::Hitman(s_Slot) : nullptr;
+        void* const s_Entity = s_Slot >= 0 ? Players::EntityRef(s_Slot) : nullptr;
+        if (!s_Original[1] || !s_Hitman || !s_Entity || s_Hitman == s_Original[1]) {
+            RunAsPinActor(p_Pin, p_Modifier, p_Data);
+            return;
+        }
+        s_Hero[0] = s_Entity;
+        s_Hero[1] = s_Hitman;
+        RunAsPinActor(p_Pin, p_Modifier, p_Data);
+        if (s_Hero[1] == s_Hitman) {
+            s_Hero[0] = s_Original[0];
+            s_Hero[1] = s_Original[1];
+        }
+    }
+
+    void __fastcall OnOutfitApply(void* p_Modifier, void* p_Data) {
+        RunAsOutfitHero(g_OutfitApply, p_Modifier, p_Data);
+    }
+
+    void __fastcall OnOutfitRead(void* p_Modifier, void* p_Data) {
+        RunAsOutfitHero(g_OutfitRead, p_Modifier, p_Data);
+    }
+
     // Debugging: who asks for "the local player", by return address.
     std::atomic<bool> g_CountCallers { false };
     std::mutex g_CallersMutex;
@@ -300,6 +341,8 @@ void Actions::Install() {
              std::tuple { c_PerformRva, reinterpret_cast<void*>(&OnPerform), reinterpret_cast<void**>(&g_Perform) },
              std::tuple { c_ClosetHideRva, reinterpret_cast<void*>(&OnClosetHide), reinterpret_cast<void**>(&g_ClosetHide) },
              std::tuple { c_ClosetLeaveRva, reinterpret_cast<void*>(&OnClosetLeave), reinterpret_cast<void**>(&g_ClosetLeave) },
+             std::tuple { c_OutfitApplyRva, reinterpret_cast<void*>(&OnOutfitApply), reinterpret_cast<void**>(&g_OutfitApply) },
+             std::tuple { c_OutfitReadRva, reinterpret_cast<void*>(&OnOutfitRead), reinterpret_cast<void**>(&g_OutfitRead) },
              std::tuple { c_MyGuidRva, reinterpret_cast<void*>(&OnMyGuid), reinterpret_cast<void**>(&g_MyGuid) },
          }) {
         const auto s_Target = reinterpret_cast<void*>(s_Game + s_Rva);
