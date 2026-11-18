@@ -6,9 +6,11 @@
 #include <Windows.h>
 
 namespace {
-    // HITMAN3.exe 3.290.1: keeps a moving character apart from up to five
-    // others. With two walking Hitmen, an entity it reads through [this+0x320]
-    // is empty and the call faults reading +0x100.
+    // HITMAN3.exe 3.290.1: keeps a Hitman in a type 4 movement mode apart
+    // from up to five NPCs, reading that mode's entity through [this+0x320]
+    // vf65. It faulted on remote Hitmen whose replicated flags described
+    // another mode; HitmanUpdate.cpp now re-derives those bits, and these
+    // guards stay until that is confirmed live.
     constexpr uintptr_t c_CharacterOverlapRva = 0x2ED580;
 
     // ZMovementAgility (vaulting, climbing) reads the same empty entity when the
