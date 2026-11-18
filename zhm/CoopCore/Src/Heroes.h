@@ -16,8 +16,14 @@ namespace Heroes {
     // each frame on the main thread.
     void Update();
 
+    // Host: runs p_Call with another player's knowledge node as the AI's
+    // hero (the actor manager's hitman sensor), for code that belongs to
+    // that player's Hitman. False (nothing ran) for the local player or
+    // when that player has no node yet.
+    bool RunWithHero(int p_Slot, void (*p_Call)(void*), void* p_Context);
+
     // Switches a per-player part of the AI on or off: perception, cover,
-    // behaviour, situations, disguise. False for an unknown part.
+    // behaviour, situations, disguise, hitman. False for an unknown part.
     bool Switch(const std::string& p_Part, bool p_On);
 
     // Debugging: counters and each player's trespassing flag.

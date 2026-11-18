@@ -111,7 +111,7 @@ namespace {
     // Each multi-hero part can be switched off live (Heroes::Switch), to
     // tell which one a problem comes from.
     std::atomic<bool> g_PerPlayerPerception { true }, g_PerPlayerCover { true }, g_PerPlayerBehavior { true },
-        g_PerPlayerSituations { true }, g_PerPlayerDisguise { true };
+        g_PerPlayerSituations { true }, g_PerPlayerDisguise { true }, g_PerPlayerHitman { true };
 
     // A hitman sensor per player slot (host: the other players; client: its
     // own, holding what the host sent).
@@ -1494,6 +1494,28 @@ std::string Heroes::Describe() {
     return s_Text;
 }
 
+bool Heroes::RunWithHero(int p_Slot, void (*p_Call)(void*), void* p_Context) {
+    if (!g_PerPlayerHitman || t_AsFocus || p_Slot < 0 || p_Slot >= 4 || p_Slot == Players::LocalMultiplayerSlot() || Role() != 1 ||
+        !CheckLevel() || !g_Sensors[p_Slot].m_Built || !g_Sensors[p_Slot].m_Words[0]) {
+        return false;
+    }
+    uintptr_t s_HostSensor = 0;
+    if (!Memory::Read(Game() + c_HitmanSensorFieldRva, s_HostSensor) || !s_HostSensor) {
+        return false;
+    }
+    const auto s_Sensor = reinterpret_cast<uintptr_t>(g_Sensors[p_Slot].m_Words);
+    Memory::Write(Game() + c_HitmanSensorFieldRva, &s_Sensor, sizeof(s_Sensor));
+    t_AsFocus = true;
+    __try {
+        p_Call(p_Context);
+    }
+    __finally {
+        t_AsFocus = false;
+        Memory::Write(Game() + c_HitmanSensorFieldRva, &s_HostSensor, sizeof(s_HostSensor));
+    }
+    return true;
+}
+
 bool Heroes::Switch(const std::string& p_Part, bool p_On) {
     for (auto& [s_Name, s_Flag] : std::initializer_list<std::pair<const char*, std::atomic<bool>*>> {
              { "perception", &g_PerPlayerPerception },
@@ -1501,6 +1523,7 @@ bool Heroes::Switch(const std::string& p_Part, bool p_On) {
              { "behaviour", &g_PerPlayerBehavior },
              { "situations", &g_PerPlayerSituations },
              { "disguise", &g_PerPlayerDisguise },
+             { "hitman", &g_PerPlayerHitman },
          }) {
         if (p_Part == s_Name) {
             *s_Flag = p_On;

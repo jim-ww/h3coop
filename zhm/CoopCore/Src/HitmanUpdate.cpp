@@ -1,5 +1,7 @@
 #include "HitmanUpdate.h"
 
+#include "Heroes.h"
+
 #include "Players.h"
 
 #include <Glacier/ZSpatialEntity.h>
@@ -140,6 +142,18 @@ namespace {
         return 4;
     }
 
+    struct UpdateCall {
+        void* m_Hitman;
+        void* m_A;
+        void* m_B;
+        void* m_C;
+    };
+
+    void RunUpdate(void* p_Call) {
+        const auto& s_Call = *static_cast<UpdateCall*>(p_Call);
+        g_Original(s_Call.m_Hitman, s_Call.m_A, s_Call.m_B, s_Call.m_C);
+    }
+
     void __fastcall OnUpdate(void* p_Hitman, void* p_A, void* p_B, void* p_C) {
         const int s_Slot = SlotOf(p_Hitman);
         ++g_Calls[s_Slot];
@@ -149,7 +163,13 @@ namespace {
         }
 
         t_UpdatingSlot = s_Slot;
-        g_Original(p_Hitman, p_A, p_B, p_C);
+        // What a Hitman's update writes to or reads from the AI's hero
+        // (close combat's AISET 0x138, say) is about that Hitman: on the
+        // host another player's runs with their knowledge node as the hero.
+        UpdateCall s_Call { p_Hitman, p_A, p_B, p_C };
+        if (!Heroes::RunWithHero(s_Slot, &RunUpdate, &s_Call)) {
+            g_Original(p_Hitman, p_A, p_B, p_C);
+        }
         t_UpdatingSlot = -1;
     }
 
