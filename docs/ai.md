@@ -3,9 +3,10 @@
 HITMAN3.exe 3.290.1. Why NPCs and the client's HUD ignore the client, and
 what a proper fix has to change.
 
-## Status (2026-11-17)
+## Status (2026-11-18)
 
-Working (`Heroes.cpp`, host computes, client displays):
+Working (`Heroes.cpp`, host computes, client displays; live-tested before
+2026-11-18):
 
 - per-player hero state: the host runs the hitman sensor's gathering, the
   disguise zone manager, the disguise sensor's area and hero passes again for
@@ -17,29 +18,34 @@ Working (`Heroes.cpp`, host computes, client displays):
 - per-level reset: all per-player state is dropped when the level's hitman
   sensor changes (it crashed after level restarts before)
 
-In progress:
+Built from the code, not tested live yet (2026-11-18), see Knowledge below:
 
-- NPC focus: each NPC perceives one player (`ChooseFocus`, `PerceiveFor`).
-  The rule "keep focus while the NPC has attention" is wrong: attention does
-  not say whom it is about (a guard in a stand-off with the host stayed
-  focused on the client, and the client got suspicion marks it should not).
-  Next: take the focus from the NPC's situation / target (situations carry
-  their hero entity at +0x20, e.g. `AIST_StandOff`).
-- NPC sight: the visibility result step's hero comparison is patched to use
-  the NPC's focus player's perceptible id (`0x14042E55E` stub), but guards
-  still do not react to the client: the knowledge record's "sees the Hitman"
-  input is not set for the client. Next: watch the guard's `ZKnowledge`
-  (`*(actor+0x508)`) while it reacts to the host to find that writer.
-- `ActorSpatial` (entity ref at actor+8) gives wrong positions; use the SDK
-  `TEntityRef<ZActor>` from `ZActorManager::m_activatedActors` instead.
+- NPC perception of the client: an NPC focused on another player perceives
+  with that player's knowledge node as "the Hitman" (their sensor in the
+  actor manager) and with its relation to that player as its hero relation
+  (`ZKnowledge+0x48`). Before, perception always read and wrote the NPC's
+  relation to the host, which is why a guard 0.9 m from the trespassing
+  client built no attention.
+- NPC focus: kept while the NPC has attention (now about its focus);
+  otherwise the player it sees (`AIET_InSight` on its relation to them),
+  else the one with the newest active fact (shots heard, ...), else the
+  nearest.
+- the sight comparison patch (`0x14042E55E`) is gone: that comparison only
+  feeds the visibility sensor's +0x200 (highest attention of NPCs that see
+  the hero), so the client's sightings raised the host's value.
+- the other players' passes start from the same NPC batch index as the
+  host's, so their per-cycle totals complete in the same frame on maps
+  with more than 100 NPCs.
 
-Not started: NPC behaviour and situations per player (step 3), other
-reactions to the client (melee, disguise, bodies), two players near one NPC.
+To test: client trespasses in front of a guard with the host away (attention
+should build, a situation should start); client shoots near NPCs (they should
+focus the client). `heroes` shows how many NPCs focus each player and how many
+of them see their focus.
 
-Known: the menu UI crash on mission entry (`0x14955EC`, JSONTemplate data
-map) still happens now and then, right after CoopProbe substitutes planning
-data built from a destroyed object; the real cause (why co-op planning data
-is freed early) is not found yet.
+Next: behaviour (step 3). Situations and behaviours still take "the Hitman"
+from the actor manager's hitman sensor and NPCs' `ZKnowledge+0x48` outside
+perception, so an alerted NPC acts against the host. See Knowledge, "What is
+still single-hero".
 
 Debug commands (CoopCore, `zhm/cmd.sh`): `heroes`, `nearactors <slot>`,
 `nearnpc`, `situations`, `zones`, `herokeywords`, `keywords <slot>`,
@@ -95,13 +101,13 @@ Behaviour runs after the sensors: the situation manager
 
 ## What an NPC remembers
 
-The per-NPC perception (`0x1404201A0`) writes one "knowledge of the Hitman"
-record per NPC (`actor+0x2E8` vf `0xA0`: attention `+0x64`/`+0x68`,
-perception state `+0x6C`, last values and time `+0x74` to `+0x80`) and sets or
-clears the NPC's knowledge conditions by id (`0x14017D440` set,
-`0x14017D680` clear; ids seen: `0x13`, `0x14`, `0x4E`, `0x50`, the list at
-hero state `+0x480`). Behaviour reasons from those. So NPC memory is about
-"the" Hitman: one record per NPC, not one per hero.
+The per-NPC perception (`0x1404201A0`) works on the NPC's `ZKnowledge`
+(`actor+0x2E8` vf `0xA0`: attention `+0x64`/`+0x68`, perception state
+`+0x6C`, last values and time `+0x74` to `+0x80`) and its relation to the
+hero (`ZKnowledge+0x48`), and sets or clears facts by id (`0x14017D440` set,
+`0x14017D680` clear; ids are `EAIEventType`). Behaviour reasons from those.
+The attention fields are one per NPC; the facts are per relation, so per
+known character (see Knowledge).
 
 ## Who asks for the local player, live
 
@@ -186,66 +192,100 @@ hero state; the client sets them in its own hero's set for 0.3 s each update
 shows trespassing in restricted areas and clears outside, the host's is
 unaffected.
 
-### NPC focus (step 2, in progress)
+### NPC focus (step 2)
 
-`Heroes.cpp` gives each NPC a focus player: it keeps its focus while its
-knowledge record has attention (`actor+0x2E8` vf `0xA0`, `+0x64`), otherwise
-takes the nearest player. The per-NPC perception (`0x1404201A0`,
-`0x1404228B0`) runs for that player's sensor, as that player. Live: NPCs near
-the client focus on it, but get no attention: whether an NPC can see "the
-hero" comes from the visibility sensor (`ZActorManager+0x10700`, update
-`0x14042CBB0`), which takes the local player's perceptible id (hero interface
-`0x144628D48` vf `0x28`, stored at `+0x1A8`) and runs its sight steps
-(`0x14042DCD0`, `0x14042E400`, `0x14042CF50`, `0x14042FEF0`, `0x14042FD60`,
-`0x14042DC40`, `0x14042D710`, then batched raycasts through the collision
-manager). Running that whole update a second time per frame (as the client)
-crashed the host: it leaves the sensor half updated. Not again.
+Superseded by Knowledge below; kept for what was learned along the way.
 
-Sight facts (live, `perceptibles` command): every character has a
-perceptible id (hero interface `0x144628D48` vf `0x28`; host 5308418, client
-5177346 in one run). The registry `DAT_1430CBC80` (+0x38 list: groups with a
-range into an array of 0x10-byte entries, id at +0xC) holds rays for every
-perceptible, and the client's Hitman is in it (10 entries): rays from NPCs to
-the client are cast. Only the hero's entry is special-cased
-(`0x14042D710` skips its rays when `0x1404301E0`/`0x140430500` pass), and the
-results for "the hero" are read back through the hero id (+0x1A8) in the
-result steps (`0x14042DCD0`, `0x14042E400`). `0x14042E400` walks each
-NPC's sight results: a sighted perceptible becomes the NPC's "sees the
-Hitman" knowledge (its record from `actor+0x2E8` vf `0xA0`, facts in the
-pool `DAT_14307B868`) only when its id equals the sensor's single hero id
-(+0x1A8). With per-NPC focus that comparison has to use the NPC's focus
-player's perceptible id: either patch the comparisons in that loop to look
-the id up per NPC, or run only that step again for NPCs focused on another
-player (not the whole update).
-
-Done (`Heroes.cpp`): the load at `0x14042E55E` (MOV EAX,[RBP+0x1A8]) jumps to
-a stub that calls `FocusHeroId(sensor, NPC entry)` and returns to
-`0x14042E564`; NPCs focused on another player compare against that
-player's perceptible id. Live: most sight checks redirect to the client's
-id.
+Sight facts (live, `perceptibles` command): every character has a perceptible id (hero interface `0x144628D48`
+vf `0x28`). The registry `DAT_1430CBC80` (+0x38 list: groups with a range into
+an array of 0x10-byte entries, id at +0xC) holds rays for every perceptible,
+and the client's Hitman is in it: rays from NPCs to the client are cast. The
+result step (`0x14042E400`) turns sightings of any perceptible into
+`AIET_InSight` facts on the NPC's relation to it; its comparison with the
+hero id (+0x1A8) only feeds +0x200.
 
 Situations carry their hero: a stand-off against the host (type 17,
-`AIST_StandOff`) had the host's Hitman entity at +0x20. So the situation
-system holds a hero per situation; what creates them picks the local player.
+`AIST_StandOff`) had the host's Hitman entity at +0x20 and its knowledge node
+at +0x18.
 
-Knowledge record: `actor+0x2E8` is an embedded object (vtable first), not a
-pointer; vf `0xA0` on it gives the record (attention +0x64).
-
-Live (client trespassing 0.9 m in front of a guard, host far away): the
-guard is focused on the client, sight checks use the client's perceptible
-id, the guard's record changes (+0x78 = 0.029, time at +0x80) but attention
-(+0x64) stays 0 and no situation appears. Something in the attention score
-still comes from the host side. Next: the inputs of the attention build-up in
-`0x1404201A0` (the `local_158` source and the +0x74/+0x78 accumulation).
-CoopCore commands: `nearactors <slot>` (SDK actor list near a player: focus,
-record bytes), `nearnpc`, `heroes` (sight checks redirected). `ActorSpatial`
-(entity ref at actor+8) gives wrong positions: use the SDK `TEntityRef`.
+`ActorSpatial` (entity ref at actor+8) gives wrong positions: use the SDK
+`TEntityRef<ZActor>`.
 
 The trespassing situation UI below is a different indicator: `ZTrespassingUIEntity`
 (`0x1401F99D0`) looks for an active trespassing situation (type 7 in the
 situation list `DAT_143154B30`) and checks its hero's condition `0x14` and
 distance. Situations are host-only AI objects for the one hero: the next
 layer.
+
+## Knowledge: how the AI knows the Hitman
+
+The AI does not keep "the Hitman" in each NPC. It keeps knowledge nodes and
+relations between them (names in `re/findings.tsv`):
+
+- Knowledge node: one per known entity (characters, items, ...), pool
+  `*0x14307B868`, 0x200 bytes, index = offset >> 9, refcount +0x1F0. Kind at
+  +0 (1 hero, 2 actor, 3 item, ...), the entity at +8, its conditions (the
+  "condition set" `ConditionSet_*` works on) at +0x18/+0x9C, last transform
+  +0x1A0. Nodes are listed in `DAT_14305D3E8`; non-hero nodes are also in an
+  entity -> node map (`DAT_14305D3F8`). Hero nodes are found by their
+  entity in the list (`0x140179B70`) or made (`0x140179520`).
+- Relation: what one node knows about another, 0xA0 bytes, in a map keyed by
+  both node indices (`DAT_1429AA4E0`, find `0x14012E480`, get-or-make
+  `0x140179F40`). Refcount +8 (freed at 0, `0x1400DAB80`), target node
+  +0x10, facts +0x18 (bits for ids < 6) and +0x20 (u16 indices into the fact
+  pool `*0x1430DDBA0`, count +0x40), last known transform +0x50, its time
+  +0x90.
+- Facts: 12 bytes `{id, start, end}` (times = game time `0x143C1C8A0` >> 12,
+  end -1 = never; top bit of id = inactive). Fact ids are `EAIEventType`
+  (SDK `Enums.h`): `0x42` `AIET_InSight`, `0x31`/`0x32` gunshot / Hitman
+  gunshot, `0x1B`..`0x1E` silenced shots, `0x11` `AIET_DisguiseSuspicious`,
+  `0x55` `AIET_ForcedIllegal`, `0x12` `AIET_DamagingMe`, ...
+- An NPC's `ZKnowledge` (`IActor` vf `0xA0` at actor+0x2E8, the SDK's
+  `ZActor::m_pKnowledge`): its node at +0x18, attention +0x64, perception
+  state +0x6C..+0x90, and its relation to the hero at +0x48 (set by
+  `0x14017ABC0` on actor setup and revive).
+
+"The Hitman" is one node: word 0 of the actor manager's hitman sensor
+(`*(*0x1430DF5B0)`, the same "condition set" `Heroes.cpp` sets per player).
+About 250 functions read it: situations (trespassing, combat, close combat,
+sentry, sniper combat), behaviours (escort, aim reaction, deliver weapon),
+the security cameras, crowd events, items, movement modes (close combat,
+frisk, surrender, show item), disguise sensor, sight setup.
+
+How events reach NPCs, per player:
+
+- Sight (`0x14042E400` → `0x14042FA40`): `AIET_InSight` on the NPC's relation
+  to whatever it sees, the client's Hitman included, on the host.
+- Sounds and AI events (`0x14042B7E0`): the emitter's node is the hero node
+  when the emitter is a Hitman controlled on this machine
+  (`IControllableCharacter` vf9 `0x1402E0640`; any Hitman while running as its
+  player), else the emitter's own node. So the client's shots land on NPCs'
+  relations to the client's node.
+- Perception (`0x1404201A0`, `0x1404228B0`): reads the NPC's hero relation
+  (+0x48) for sight and events, builds attention on `ZKnowledge`, sets
+  knowledge facts and conditions, adds to the sensor's hero state.
+
+So everything an NPC learns about the client is already recorded on the
+host, on its relation to the client's node; what was missing was perception
+looking at that relation. `Heroes.cpp` now runs an NPC's perception with the
+focus player's node in the hitman sensor field and the NPC's relation to
+them at +0x48 (a held reference keeps that relation alive, as +0x48 does).
+
+### What is still single-hero
+
+- Behaviour and situations: they read the hitman sensor field and the NPC's
+  +0x48 relation at their own times (situation manager `ZActorManager
+  +0x10810`, each actor's update), so they always mean the host. The proper
+  next step: for an NPC focused on another player, run its behaviour /
+  situation updates with the same swap (sensor field, +0x48, as that player),
+  and give situations their player's node (+0x18) and Hitman (+0x20) when
+  created for that player. Needs: the situation manager update and the
+  per-actor behaviour update entries, and which situation types are made
+  per hero.
+- The client's "being watched" HUD value (visibility sensor +0x200) is only
+  computed for the host.
+- `ZKnowledge` attention is one per NPC: a focus switch keeps it (focus only
+  switches when it is 0).
 
 ## Direction
 
