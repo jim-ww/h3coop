@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cmath>
 #include <cstring>
+#include <intrin.h>
 #include <string>
 #include <map>
 #include <mutex>
@@ -932,6 +933,154 @@ namespace {
         g_SituationManagerUpdate(p_Manager, p_Context);
     }
 
+    // The disguise sensor's NPC batch (ZDisguiseSensor::Update_maybe,
+    // 0x1405AD600) judges each NPC against "the Hitman's" disguise state: an
+    // inline step sets AISET_HMTrespassing from the in-area flags (+0x89,
+    // +0x8E, zone +0x38), and the enforcer check (0x1405AE980, which also
+    // looks up the local player) matches the NPC against the outfit keyword
+    // set (+0x40). Each iteration starts with IHumanBody vf17 on the NPC
+    // (ZActor+0x358, vtable 0x141D67B08 slot 0x88, a flag getter); that slot
+    // is patched to load the NPC's focus player's disguise state (their
+    // fields and zones as in HeroPass, then the area pass as them to build
+    // their keyword set) before the iteration, and the local player's again
+    // before the cycle's own area pass and at the end.
+    constexpr uintptr_t c_DisguiseUpdateRva = 0x5AD600;
+    constexpr uintptr_t c_EnforcerCheckRva = 0x5AE980;
+    constexpr uintptr_t c_HumanBodyVtableRva = 0x1D67B08;
+    constexpr uint32_t c_HumanBodySlot = 0x88;
+    constexpr uint32_t c_HumanBodyOffset = 0x358;
+    constexpr uintptr_t c_BatchCallReturnRva = 0x5AD774;
+
+    using DisguiseUpdate_t = void(__fastcall*)(uintptr_t p_Sensor, uintptr_t p_A);
+    using EnforcerCheck_t = void(__fastcall*)(uintptr_t p_Sensor, uintptr_t p_Entry);
+    using HumanBodyFlag_t = uint8_t(__fastcall*)(uintptr_t p_Body);
+    DisguiseUpdate_t g_DisguiseUpdate = nullptr;
+    EnforcerCheck_t g_EnforcerCheck = nullptr;
+    Update_t g_AreaPass = nullptr;
+    HumanBodyFlag_t g_HumanBodyFlag = nullptr;
+
+    bool g_DisguiseBatch = false; // inside the disguise sensor's update (AI tick thread)
+    bool g_OwnAreaPass = false;
+    uintptr_t g_DisguiseSensor = 0;
+    int g_DisguiseLoaded = -1; // whose disguise state is in the sensor; -1: the local player's
+    std::atomic<int> g_DisguiseLoads { 0 };
+
+    void AreaPassAs(void* p_Sensor) {
+        g_OwnAreaPass = true;
+        g_AreaPass(reinterpret_cast<uintptr_t>(p_Sensor));
+        g_OwnAreaPass = false;
+    }
+
+    struct AreaPassCall {
+        uintptr_t m_HitmanSensor;
+        uintptr_t m_Disguise;
+    };
+
+    void RunAreaPassAs(void* p_Call) {
+        const auto& s_Call = *static_cast<AreaPassCall*>(p_Call);
+        uintptr_t s_HostSensor = 0;
+        if (!Memory::Read(Game() + c_HitmanSensorFieldRva, s_HostSensor) || !s_HostSensor) {
+            return;
+        }
+        Memory::Write(Game() + c_HitmanSensorFieldRva, &s_Call.m_HitmanSensor, sizeof(uintptr_t));
+        AreaPassAs(reinterpret_cast<void*>(s_Call.m_Disguise));
+        Memory::Write(Game() + c_HitmanSensorFieldRva, &s_HostSensor, sizeof(uintptr_t));
+    }
+
+    // Puts a player's disguise state in the sensor (-1: the local player's).
+    void LoadDisguise(int p_Slot) {
+        if (p_Slot == g_DisguiseLoaded || !g_DisguiseSensor) {
+            return;
+        }
+        if (g_DisguiseLoaded >= 0) {
+            Sensor& s_Player = g_Sensors[g_DisguiseLoaded];
+            SwapZones(g_DisguiseSensor, s_Player);
+            SwapDisguise(g_DisguiseSensor, s_Player);
+            g_DisguiseLoaded = -1;
+            AreaPassAs(reinterpret_cast<void*>(g_DisguiseSensor));
+        }
+        if (p_Slot >= 0) {
+            Sensor& s_Player = g_Sensors[p_Slot];
+            SwapDisguise(g_DisguiseSensor, s_Player);
+            SwapZones(g_DisguiseSensor, s_Player);
+            g_DisguiseLoaded = p_Slot;
+            AreaPassCall s_Call { reinterpret_cast<uintptr_t>(s_Player.m_Words), g_DisguiseSensor };
+            Actions::RunAsPlayer(p_Slot, &RunAreaPassAs, &s_Call);
+            ++g_DisguiseLoads;
+        }
+    }
+
+    // The player whose disguise state an NPC is judged by: -1 for the local one.
+    int DisguiseFocus(uintptr_t p_Actor) {
+        const int s_Focus = FocusOf(p_Actor);
+        return s_Focus >= 0 && s_Focus < 4 && s_Focus != Players::LocalMultiplayerSlot() && g_Sensors[s_Focus].m_Built &&
+                       g_Sensors[s_Focus].m_HasDisguise
+                   ? s_Focus
+                   : -1;
+    }
+
+    uint8_t __fastcall OnHumanBodyFlag(uintptr_t p_Body) {
+        // Only the batch loop's own call (returning to 0x1405AD774) starts an
+        // NPC's iteration; other callers inside the update leave the state.
+        if (g_DisguiseBatch && !t_AsFocus && reinterpret_cast<uintptr_t>(_ReturnAddress()) == Game() + c_BatchCallReturnRva) {
+            LoadDisguise(DisguiseFocus(p_Body - c_HumanBodyOffset));
+        }
+        return g_HumanBodyFlag(p_Body);
+    }
+
+    struct EnforcerCall {
+        uintptr_t m_Sensor;
+        uintptr_t m_Entry;
+    };
+
+    void RunEnforcerCheck(void* p_Call) {
+        const auto& s_Call = *static_cast<EnforcerCall*>(p_Call);
+        g_EnforcerCheck(s_Call.m_Sensor, s_Call.m_Entry);
+    }
+
+    void __fastcall OnEnforcerCheck(uintptr_t p_Sensor, uintptr_t p_Entry) {
+        uintptr_t s_Actor = 0;
+        if (!g_DisguiseBatch || g_DisguiseLoaded < 0 || !Memory::Read(p_Entry + 8, s_Actor) || DisguiseFocus(s_Actor) != g_DisguiseLoaded) {
+            g_EnforcerCheck(p_Sensor, p_Entry);
+            return;
+        }
+        EnforcerCall s_Call { p_Sensor, p_Entry };
+        if (RunAsFocus(s_Actor, g_DisguiseLoaded, &RunEnforcerCheck, &s_Call) != Focused::Ran) {
+            g_EnforcerCheck(p_Sensor, p_Entry);
+        }
+    }
+
+    void __fastcall OnAreaPass(uintptr_t p_Sensor) {
+        // The cycle's own area pass, for the local player.
+        if (g_DisguiseBatch && !g_OwnAreaPass) {
+            LoadDisguise(-1);
+        }
+        g_AreaPass(p_Sensor);
+    }
+
+    void __fastcall OnDisguiseUpdate(uintptr_t p_Sensor, uintptr_t p_A) {
+        bool s_Others = false;
+        if (Role() == 1 && CheckLevel()) {
+            for (int i = 0; i < 4; ++i) {
+                s_Others |= i != Players::LocalMultiplayerSlot() && g_Sensors[i].m_Built && g_Sensors[i].m_HasDisguise;
+            }
+        }
+        if (!s_Others) {
+            g_DisguiseUpdate(p_Sensor, p_A);
+            return;
+        }
+        g_DisguiseSensor = p_Sensor;
+        g_DisguiseLoaded = -1;
+        g_DisguiseBatch = true;
+        __try {
+            g_DisguiseUpdate(p_Sensor, p_A);
+        }
+        __finally {
+            LoadDisguise(-1);
+            g_DisguiseBatch = false;
+        }
+    }
+
     void __fastcall OnCopyToHud(uintptr_t p_Sensor) {
         if (!t_HeroPass) {
             g_CopyToHud(p_Sensor);
@@ -1314,9 +1463,9 @@ std::string Heroes::Describe() {
     }
     int s_Length = snprintf(s_Text, sizeof(s_Text),
                             "role %d passes %d sent %d received %d copied %d; NPCs focused on 0..3: %d %d %d %d, seeing their focus: %d %d %d %d, "
-                            "relations held %zu, behaviour runs as another player %d, situation updates %d;",
+                            "relations held %zu, behaviour runs as another player %d, situation updates %d, disguise loads %d;",
                             Role(), g_Passes, g_Sent, g_ReceivedCount, g_Copied, s_Focus[0], s_Focus[1], s_Focus[2], s_Focus[3], s_Seeing[0],
-                            s_Seeing[1], s_Seeing[2], s_Seeing[3], s_Relations, g_BehaviorRuns.load(), g_SituationRuns.load());
+                            s_Seeing[1], s_Seeing[2], s_Seeing[3], s_Relations, g_BehaviorRuns.load(), g_SituationRuns.load(), g_DisguiseLoads.load());
     {
         std::lock_guard s_Lock(g_FocusMutex);
         for (const auto& [s_Actor, s_Slot] : g_Focus) {
@@ -1340,6 +1489,14 @@ std::string Heroes::Describe() {
 }
 
 void Heroes::Uninstall() {
+    if (g_HumanBodyFlag) {
+        DWORD s_Protect;
+        const auto s_Slot = reinterpret_cast<void*>(Game() + c_HumanBodyVtableRva + c_HumanBodySlot);
+        if (VirtualProtect(s_Slot, sizeof(uintptr_t), PAGE_READWRITE, &s_Protect)) {
+            *static_cast<uintptr_t*>(s_Slot) = reinterpret_cast<uintptr_t>(g_HumanBodyFlag);
+            VirtualProtect(s_Slot, sizeof(uintptr_t), s_Protect, &s_Protect);
+        }
+    }
     // Situation vtables are patched directly, not through MinHook.
     for (const auto& [s_Vtable, s_Update] : g_SituationUpdates) {
         DWORD s_Protect;
@@ -1355,6 +1512,19 @@ void Heroes::Uninstall() {
 void Heroes::Install() {
     Net::Listen(c_HeroMessage, &OnHeroMessage);
 
+    {
+        DWORD s_Protect;
+        const auto s_Slot = reinterpret_cast<uintptr_t*>(Game() + c_HumanBodyVtableRva + c_HumanBodySlot);
+        if (VirtualProtect(s_Slot, sizeof(uintptr_t), PAGE_READWRITE, &s_Protect)) {
+            g_HumanBodyFlag = reinterpret_cast<HumanBodyFlag_t>(*s_Slot);
+            *s_Slot = reinterpret_cast<uintptr_t>(&OnHumanBodyFlag);
+            VirtualProtect(s_Slot, sizeof(uintptr_t), s_Protect, &s_Protect);
+        }
+        else {
+            Logger::Warn("[CoopProbe] could not patch IHumanBody vf17");
+        }
+    }
+
     for (const uintptr_t s_Rva : c_RayCompareRvas) {
         if (!HookRayCompare(s_Rva)) {
             Logger::Warn("[CoopProbe] could not patch the ray target comparison at {:#x}", s_Rva);
@@ -1369,6 +1539,9 @@ void Heroes::Install() {
              std::tuple { c_CoverStepRva, reinterpret_cast<void*>(&OnCoverStep), reinterpret_cast<void**>(&g_CoverStep) },
              std::tuple { c_EvaluateActorRva, reinterpret_cast<void*>(&OnEvaluateActor), reinterpret_cast<void**>(&g_EvaluateActor) },
              std::tuple { c_SituationManagerUpdateRva, reinterpret_cast<void*>(&OnSituationManagerUpdate), reinterpret_cast<void**>(&g_SituationManagerUpdate) },
+             std::tuple { c_DisguiseUpdateRva, reinterpret_cast<void*>(&OnDisguiseUpdate), reinterpret_cast<void**>(&g_DisguiseUpdate) },
+             std::tuple { c_EnforcerCheckRva, reinterpret_cast<void*>(&OnEnforcerCheck), reinterpret_cast<void**>(&g_EnforcerCheck) },
+             std::tuple { c_DisguiseAreaPassRva, reinterpret_cast<void*>(&OnAreaPass), reinterpret_cast<void**>(&g_AreaPass) },
              std::tuple { c_FiberResumeRva, reinterpret_cast<void*>(&OnFiberResume), reinterpret_cast<void**>(&g_FiberResume) },
              std::tuple { c_RayStepRva, reinterpret_cast<void*>(&OnRayStep), reinterpret_cast<void**>(&g_RayStepOriginal) },
          }) {
