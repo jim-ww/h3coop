@@ -642,6 +642,182 @@ namespace {
         }
     }
 
+    // Sight and cover. The visibility sensor (ZActorManager+0x10700, update
+    // 0x14042CBB0) casts rays from NPCs to every perceptible. Rays to the
+    // hero (its perceptible id at +0x1A8, from "the local player") are
+    // skipped where the hero's cover shields them (0x1404301E0) or its
+    // agility pose does (0x140430500), from a block the cover step
+    // (0x14042FEF0) fills each frame from the hero node's AISET_InCover and
+    // AISET_Agility and the local player's character: +0x1B0 cover, +0x1C0
+    // agility flags, +0x1C4 position, +0x1D0 facing. The ray step
+    // (0x14042D710) compares each ray's target id with +0x1A8 at 0x14042D878
+    // and 0x14042DAB9 (CMP [RBX+0xC],EAX; JNZ; RBX the target entry, R15 the
+    // sensor).
+    //
+    // The host runs the cover step once more for every other player, as that
+    // player and with their sensor in the actor manager, and keeps their
+    // block. At both comparisons a stub calls RayTarget, which puts the
+    // block of the player the ray goes to in place (and the host's back
+    // otherwise), so each player's rays are culled by their own cover.
+    constexpr uintptr_t c_CoverStepRva = 0x42FEF0;
+    constexpr uintptr_t c_RayStepRva = 0x42D710;
+    constexpr uintptr_t c_RayCompareRvas[] = { 0x42D878, 0x42DAB9 };
+    constexpr uintptr_t c_PerceptibleInterfaceRva = 0x4628D48;
+    constexpr uint32_t c_CoverBegin = 0x1A8, c_CoverEnd = 0x1E0;
+
+    struct Cover {
+        uint8_t m_Block[c_CoverEnd - c_CoverBegin]; // perceptible id first
+        bool m_Valid;
+    };
+    Cover g_Covers[4] {};
+    uint8_t g_HostCover[c_CoverEnd - c_CoverBegin] {};
+    int g_CoverIn = -1; // the slot whose block is in the sensor, -1: the host's
+    bool g_RayStep = false;
+    Update_t g_CoverStep = nullptr;
+    Update_t g_RayStepOriginal = nullptr;
+
+    int32_t PerceptibleOf(int p_Slot) {
+        // A character's perceptible id: its interface 0x144628D48, vf 0x28.
+        const auto s_Entity = reinterpret_cast<uintptr_t>(Players::EntityRef(p_Slot));
+        uintptr_t s_Interface = 0, s_Vtable = 0, s_Get = 0, s_Id = 0;
+        if (s_Entity && Memory::Call(Game() + c_QueryInterfaceRva, { s_Entity, Game() + c_PerceptibleInterfaceRva, 0, 0 }, s_Interface) &&
+            s_Interface && Memory::Read(s_Interface, s_Vtable) && Memory::Read(s_Vtable + 0x28, s_Get) &&
+            Memory::Call(s_Get, { s_Interface, 0, 0, 0 }, s_Id)) {
+            return static_cast<int32_t>(s_Id);
+        }
+        return 0;
+    }
+
+    struct CoverCall {
+        uintptr_t m_VisibilitySensor;
+        uintptr_t m_HitmanSensor;
+    };
+
+    void RunCoverStep(void* p_Call) {
+        const auto& s_Call = *static_cast<CoverCall*>(p_Call);
+        uintptr_t s_HostSensor = 0;
+        if (!Memory::Read(Game() + c_HitmanSensorFieldRva, s_HostSensor) || !s_HostSensor) {
+            return;
+        }
+        Memory::Write(Game() + c_HitmanSensorFieldRva, &s_Call.m_HitmanSensor, sizeof(uintptr_t));
+        __try {
+            g_CoverStep(s_Call.m_VisibilitySensor);
+        }
+        __finally {
+            Memory::Write(Game() + c_HitmanSensorFieldRva, &s_HostSensor, sizeof(uintptr_t));
+        }
+    }
+
+    void __fastcall OnCoverStep(uintptr_t p_Sensor) {
+        g_CoverStep(p_Sensor);
+        for (auto& s_Cover : g_Covers) {
+            s_Cover.m_Valid = false;
+        }
+        if (Role() != 1 || !CheckLevel()) {
+            return;
+        }
+
+        uint8_t s_Host[sizeof(g_HostCover)];
+        if (!Memory::Read(p_Sensor + c_CoverBegin, s_Host, sizeof(s_Host))) {
+            return;
+        }
+        const int s_Local = Players::LocalMultiplayerSlot();
+        for (int i = 0; i < 4; ++i) {
+            if (i == s_Local || !Players::Hitman(i) || !g_Sensors[i].m_Built || !g_Sensors[i].m_Words[0]) {
+                continue;
+            }
+            const int32_t s_Id = PerceptibleOf(i);
+            if (!s_Id) {
+                continue;
+            }
+            CoverCall s_Call { p_Sensor, reinterpret_cast<uintptr_t>(g_Sensors[i].m_Words) };
+            Actions::RunAsPlayer(i, &RunCoverStep, &s_Call);
+            Cover& s_Cover = g_Covers[i];
+            s_Cover.m_Valid = Memory::Read(p_Sensor + c_CoverBegin, s_Cover.m_Block, sizeof(s_Cover.m_Block));
+            memcpy(s_Cover.m_Block, &s_Id, sizeof(s_Id));
+            Memory::Write(p_Sensor + c_CoverBegin, s_Host, sizeof(s_Host));
+        }
+    }
+
+    // Called by the stubs before each ray's target comparison.
+    void __fastcall RayTarget(uintptr_t p_Sensor, int32_t p_Target) {
+        if (!g_RayStep) {
+            return;
+        }
+        int s_Slot = -1;
+        for (int i = 0; i < 4; ++i) {
+            int32_t s_Id;
+            memcpy(&s_Id, g_Covers[i].m_Block, sizeof(s_Id));
+            if (g_Covers[i].m_Valid && s_Id == p_Target) {
+                s_Slot = i;
+                break;
+            }
+        }
+        if (s_Slot == g_CoverIn) {
+            return;
+        }
+        if (g_CoverIn < 0) {
+            Memory::Read(p_Sensor + c_CoverBegin, g_HostCover, sizeof(g_HostCover));
+        }
+        Memory::Write(p_Sensor + c_CoverBegin, s_Slot < 0 ? g_HostCover : g_Covers[s_Slot].m_Block, sizeof(g_HostCover));
+        g_CoverIn = s_Slot;
+    }
+
+    void __fastcall OnRayStep(uintptr_t p_Sensor) {
+        g_RayStep = false;
+        for (const auto& s_Cover : g_Covers) {
+            g_RayStep |= s_Cover.m_Valid;
+        }
+        g_CoverIn = -1;
+        g_RayStepOriginal(p_Sensor);
+        if (g_CoverIn >= 0) {
+            Memory::Write(p_Sensor + c_CoverBegin, g_HostCover, sizeof(g_HostCover));
+            g_CoverIn = -1;
+        }
+        g_RayStep = false;
+    }
+
+    // push rcx, rdx, r8..r11; sub rsp,0x80; save xmm0..5; mov rcx,r15;
+    // mov edx,[rbx+0xC]; mov rax,RayTarget; call rax; restore xmm0..5;
+    // add rsp,0x80; pop r11..r8, rdx, rcx; mov eax,[r15+0x1A8];
+    // jmp [rip]; dq trampoline (the original CMP and JNZ, last 8 bytes).
+    std::vector<uint8_t> RayStubCode() {
+        std::vector<uint8_t> s_Code = { 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00 };
+        for (uint8_t i = 0; i < 6; ++i) {
+            s_Code.insert(s_Code.end(), { 0xF3, 0x0F, 0x7F, static_cast<uint8_t>(0x44 | (i << 3)), 0x24, static_cast<uint8_t>(0x20 + i * 0x10) });
+        }
+        s_Code.insert(s_Code.end(), { 0x4C, 0x89, 0xF9, 0x8B, 0x53, 0x0C, 0x48, 0xB8 });
+        const auto s_Function = reinterpret_cast<uint64_t>(&RayTarget);
+        s_Code.insert(s_Code.end(), reinterpret_cast<const uint8_t*>(&s_Function), reinterpret_cast<const uint8_t*>(&s_Function) + 8);
+        s_Code.insert(s_Code.end(), { 0xFF, 0xD0 });
+        for (uint8_t i = 0; i < 6; ++i) {
+            s_Code.insert(s_Code.end(), { 0xF3, 0x0F, 0x6F, static_cast<uint8_t>(0x44 | (i << 3)), 0x24, static_cast<uint8_t>(0x20 + i * 0x10) });
+        }
+        s_Code.insert(s_Code.end(), { 0x48, 0x81, 0xC4, 0x80, 0x00, 0x00, 0x00, 0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59 });
+        s_Code.insert(s_Code.end(), { 0x41, 0x8B, 0x87, 0xA8, 0x01, 0x00, 0x00, 0xFF, 0x25, 0x00, 0x00, 0x00, 0x00 });
+        s_Code.insert(s_Code.end(), 8, 0);
+        return s_Code;
+    }
+
+    // MinHook makes the trampoline when the hook is created, so the stub's
+    // jump target is filled in after.
+    bool HookRayCompare(uintptr_t p_Rva) {
+        const std::vector<uint8_t> s_Code = RayStubCode();
+        auto* s_Stub = static_cast<uint8_t*>(VirtualAlloc(nullptr, s_Code.size(), MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+        void* s_Trampoline = nullptr;
+        const auto s_Target = reinterpret_cast<void*>(Game() + p_Rva);
+        if (!s_Stub) {
+            return false;
+        }
+        memcpy(s_Stub, s_Code.data(), s_Code.size());
+        if (MH_CreateHook(s_Target, s_Stub, &s_Trampoline) != MH_OK) {
+            return false;
+        }
+        const auto s_Next = reinterpret_cast<uint64_t>(s_Trampoline);
+        memcpy(s_Stub + s_Code.size() - 8, &s_Next, 8);
+        return MH_EnableHook(s_Target) == MH_OK;
+    }
+
     void OnHeroMessage(const uint8_t* p_Payload, size_t p_Size) {
         if (p_Size < 1 + c_StateBytes || p_Payload[0] != Players::LocalMultiplayerSlot()) {
             return;
@@ -870,11 +1046,19 @@ std::string Heroes::Describe() {
 void Heroes::Install() {
     Net::Listen(c_HeroMessage, &OnHeroMessage);
 
+    for (const uintptr_t s_Rva : c_RayCompareRvas) {
+        if (!HookRayCompare(s_Rva)) {
+            Logger::Warn("[CoopProbe] could not patch the ray target comparison at {:#x}", s_Rva);
+        }
+    }
+
     for (const auto [s_Rva, s_Detour, s_Original] : {
              std::tuple { c_UpdateRva, reinterpret_cast<void*>(&OnUpdate), reinterpret_cast<void**>(&g_Update) },
              std::tuple { c_PerceiveRva, reinterpret_cast<void*>(&OnPerceive), reinterpret_cast<void**>(&g_Perceive) },
              std::tuple { c_PerceiveAfterRva, reinterpret_cast<void*>(&OnPerceiveAfter), reinterpret_cast<void**>(&g_PerceiveAfter) },
              std::tuple { c_CopyToHudRva, reinterpret_cast<void*>(&OnCopyToHud), reinterpret_cast<void**>(&g_CopyToHud) },
+             std::tuple { c_CoverStepRva, reinterpret_cast<void*>(&OnCoverStep), reinterpret_cast<void**>(&g_CoverStep) },
+             std::tuple { c_RayStepRva, reinterpret_cast<void*>(&OnRayStep), reinterpret_cast<void**>(&g_RayStepOriginal) },
          }) {
         const auto s_Target = reinterpret_cast<void*>(Game() + s_Rva);
         if (MH_CreateHook(s_Target, s_Detour, s_Original) != MH_OK || MH_EnableHook(s_Target) != MH_OK) {
