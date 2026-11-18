@@ -40,15 +40,28 @@ Built from the code, not tested live yet (2026-11-18), see Knowledge below:
   agility pose, as the game does for the hero (see Knowledge, "Sight and
   cover").
 
+- behaviour: each NPC's behaviour tree evaluation (`0x14043BC20`) and every
+  resume of its behaviour fiber run as its focus player (same swap as
+  perception); a running behaviour keeps the player it started with.
+- situations: each situation's update runs as the player most of its member
+  NPCs focus on, fixed while the situation lasts (situation classes' update
+  slot is patched when first seen, restored on unload).
+- fix: the other players' hero passes left the disguise sensor's keyword
+  set (+0x40) holding their outfit until the next local area pass, so the
+  NPC enforcer check judged the host by the client's outfit; the local
+  area pass now runs again after them.
+
 To test: client trespasses in front of a guard with the host away (attention
 should build, a situation should start); client shoots near NPCs (they should
 focus the client). `heroes` shows how many NPCs focus each player and how many
 of them see their focus.
 
-Next: behaviour (step 3). Situations and behaviours still take "the Hitman"
-from the actor manager's hitman sensor and NPCs' `ZKnowledge+0x48` outside
-perception, so an alerted NPC acts against the host. See Knowledge, "What is
-still single-hero".
+Next: the disguise sensor's NPC batch (`ZDisguiseSensor::Update_maybe`)
+still judges every NPC against the local player's disguise state: it sets
+`AISET_HMTrespassing` (`0x8C`) inline from the sensor's in-area flags and runs
+the enforcer check (`0x1405AE980`) against its keyword set. NPCs focused on
+another player need that player's state there. See Knowledge, "What is still
+single-hero".
 
 Debug commands (CoopCore, `zhm/cmd.sh`): `heroes`, `nearactors <slot>`,
 `nearnpc`, `situations`, `zones`, `herokeywords`, `keywords <slot>`,
@@ -312,15 +325,12 @@ the same time on job threads would see them; the per-actor job seen so far
 
 ### What is still single-hero
 
-- Behaviour and situations: they read the hitman sensor field and the NPC's
-  +0x48 relation at their own times (situation manager `ZActorManager
-  +0x10810`, each actor's update), so they always mean the host. The proper
-  next step: for an NPC focused on another player, run its behaviour /
-  situation updates with the same swap (sensor field, +0x48, as that player),
-  and give situations their player's node (+0x18) and Hitman (+0x20) when
-  created for that player. Needs: the situation manager update and the
-  per-actor behaviour update entries, and which situation types are made
-  per hero.
+- Behaviours and situations run as their focus player since 2026-11-18
+  (`Heroes.cpp`): behaviour tree evaluation and behaviour fibers per NPC,
+  situation updates per situation (as the player most members focus on).
+  A situation is one entity per type and area: two players trespassing in
+  the same area share one, which then follows one of them.
+- The disguise sensor's NPC batch (see Status, Next).
   What the code shows so far (2026-11-18):
   - Situations are level entities (`ZTrespassingSituation`,
     `ZStandOffSituation`, `ZArrestSituation`, ... constructors at
@@ -355,9 +365,15 @@ the same time on job threads would see them; the per-actor job seen so far
   so those parts may run on several threads at once. A global swap (hitman
   sensor field, `ZKnowledge+0x48`) is only safe in the sequential steps
   above (perception, situation updates, behaviour tree evaluation), not
-  inside those jobs. Where the behaviour objects' own update (vf1) runs is
-  not found yet; it decides whether behaviours can run "as" their NPC's
-  focus player the way perception does.
+  inside those jobs.
+- Behaviours run as fibers: `0x14043B3C0` (in the AI tick, for the actors in
+  `ZActorManager+0x8530`) makes the chosen behaviour (factory `0x1404A9A80`)
+  the slot's active one (+0xE0) and runs it in a `ZFiber` (entry
+  `0x14043BBD0`: the behaviour's vf1, which yields between frames; slot at
+  fiber+0x10) resumed by `0x140E4DC10` (boost `jump_fcontext` on the calling
+  thread). Behaviour tree evaluation makes temporary behaviours and asks
+  their vf1 too. Both are sequential, so both can run as the NPC's focus
+  player.
 - The client's "being watched" HUD value (visibility sensor +0x200) is only
   computed for the host.
 - `ZKnowledge` attention is one per NPC: a focus switch keeps it (focus only

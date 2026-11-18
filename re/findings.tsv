@@ -134,3 +134,9 @@
 0x14043bc20	function	ZBehaviorService::EvaluateActor_maybe	(slot, ?): evaluates the actor's compiled behaviour tree and stores the chosen behaviour at slot+0x78; the active ZActiveBehavior object is at slot+0xE0.
 0x1404384a0	function	AnimationJobs_maybe	Schedules per-actor JqCallable job lambdas and forwards animation events to each actor's active behaviour (vf2).
 0x14016aeb0	function	ZActorManager::ActivateActor_maybe	Adds an actor to the activated lists and gives its knowledge a relation to every active situation entity.
+0x14043b3c0	function	ZBehaviorService::RunBehaviors_maybe	For each listed actor slot: makes the chosen behaviour (slot+0x78) the active one (+0xE0) and runs it in a ZFiber (entry 0x14043bbd0), resumed through 0x140e4dc10.
+0x14043bbd0	function	ZBehaviorService::BehaviorFiber	Fiber entry (slot): calls the active behaviour's vf1 (its whole update, yielding between frames).
+0x140e4dc10	function	ZFiber::Resume_maybe	(fiber, ?, &time): resumes a fiber with boost jump_fcontext on the calling thread (makes its 64 KiB stack on the first resume). Fiber: +8 entry, +0x10 argument, +0x28 state.
+0x1404a9a80	function	ZBehaviorFactory_maybe	Makes a behaviour object from a compiled behaviour tree node (e.g. ZAimReactionBehavior via 0x14089ac10).
+0x14043b8c0	function	ZBehaviorService::EvaluateNode_maybe	Walks a behaviour tree node; leaf behaviours are made (0x1404a9a80) and asked whether they apply.
+0x1405ae980	function	ZDisguiseSensor::EnforcerCheck_maybe	(sensor, actor entry): matches the NPC against the hero's outfit keyword set (+0x40, hash +0x4C/+0x50/+0x58) and sets its enforcer facts (AISET 0xA5).
