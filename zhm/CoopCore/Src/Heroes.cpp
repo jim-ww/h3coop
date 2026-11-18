@@ -447,6 +447,9 @@ namespace {
     // The NPC's relation to a player's node, made if missing, with one
     // reference held by us.
     uintptr_t HeldRelation(uintptr_t p_Actor, uintptr_t p_Knowledge, int p_Slot, uintptr_t p_Node) {
+        if (!p_Node) {
+            return 0;
+        }
         // The call takes over one reference to the node.
         InterlockedIncrement(reinterpret_cast<volatile LONG*>(p_Node + 0x1F0));
         uintptr_t s_Node = p_Node, s_Relation = 0, s_Result;
