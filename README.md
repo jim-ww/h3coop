@@ -76,9 +76,9 @@ Open:
 - items: drops and pickups half work (see `docs/sync.md` and
   `docs/replication.md`, Items); work in progress
 - doors: lock state does not sync
-- the AI has one hero (the local player) throughout: NPC sight, perception,
-  situations and behaviour. Multi-hero work is in progress (`docs/ai.md`,
-  Status): guards do not react to the client yet
+- the AI's situations and behaviours have one hero (the host). NPC
+  perception of the client and per-player sight cover are built but not
+  tested live (`docs/ai.md`, Status)
 - the client cannot fight in melee or disguise (not retested)
 - the menu UI sometimes crashes on mission entry after the planning data
   substitution (cause not found)
@@ -86,8 +86,8 @@ Open:
 
 ## Next
 
-1. Multi-hero AI (`docs/ai.md`, Status): NPC focus from situations, the
-   "sees the Hitman" writer, then NPC behaviour per player
+1. Multi-hero AI (`docs/ai.md`, Status): test perception of the client,
+   then situations and behaviour per player
 2. Sync: `docs/sync.md` lists what works and what is broken for the
    client, the likely causes and the order to fix them
    (`docs/replication.md` is the map of who owns what); items model in

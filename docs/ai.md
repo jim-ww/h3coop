@@ -304,6 +304,12 @@ looking at that relation. `Heroes.cpp` now runs an NPC's perception with the
 focus player's node in the hitman sensor field and the NPC's relation to
 them at +0x48 (a held reference keeps that relation alive, as +0x48 does).
 
+Threading: the swaps (hitman sensor field, +0x48, the visibility sensor's
+hero block) last only for one call inside the actor manager's frame update
+(`0x14016FCC0`), which runs the sensors one after another. Code running at
+the same time on job threads would see them; the per-actor job seen so far
+(`0x14014A260`, from a `JqCallable`) does not read the hero node.
+
 ### What is still single-hero
 
 - Behaviour and situations: they read the hitman sensor field and the NPC's
