@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <intrin.h>
 #include <string>
 #include <map>
@@ -106,6 +107,11 @@ namespace {
     Update_t g_CopyToHud = nullptr;
 
     thread_local bool t_HeroPass = false;
+
+    // Each multi-hero part can be switched off live (Heroes::Switch), to
+    // tell which one a problem comes from.
+    std::atomic<bool> g_PerPlayerPerception { true }, g_PerPlayerCover { true }, g_PerPlayerBehavior { true },
+        g_PerPlayerSituations { true }, g_PerPlayerDisguise { true };
 
     // A hitman sensor per player slot (host: the other players; client: its
     // own, holding what the host sent).
@@ -658,7 +664,7 @@ namespace {
     // player's sensor.
     void PerceiveFor(Perceive_t p_Function, uintptr_t p_Sensor, uintptr_t p_Entry, bool p_Choose) {
         uintptr_t s_Actor = 0;
-        if (t_HeroPass || Role() != 1 || !CheckLevel() || !Memory::Read(p_Entry + 8, s_Actor) || !s_Actor) {
+        if (t_HeroPass || !g_PerPlayerPerception || Role() != 1 || !CheckLevel() || !Memory::Read(p_Entry + 8, s_Actor) || !s_Actor) {
             if (!t_HeroPass) {
                 p_Function(p_Sensor, p_Entry);
             }
@@ -734,7 +740,7 @@ namespace {
     // The actor whose behaviour this slot holds, or 0 when it should run as is.
     uintptr_t BehaviorActor(uintptr_t p_Slot) {
         uintptr_t s_Actor = 0;
-        if (t_HeroPass || t_AsFocus || !p_Slot || Role() != 1 || !Memory::Read(p_Slot + 8, s_Actor) || !CheckLevel()) {
+        if (t_HeroPass || t_AsFocus || !g_PerPlayerBehavior || !p_Slot || Role() != 1 || !Memory::Read(p_Slot + 8, s_Actor) || !CheckLevel()) {
             return 0;
         }
         return s_Actor;
@@ -873,7 +879,7 @@ namespace {
         if (s_Original == g_SituationUpdates.end()) {
             return; // cannot happen: only patched vtables lead here
         }
-        const int s_Owner = t_AsFocus || Role() != 1 ? -1 : SituationOwner(p_Situation);
+        const int s_Owner = t_AsFocus || !g_PerPlayerSituations || Role() != 1 ? -1 : SituationOwner(p_Situation);
         if (s_Owner < 0 || s_Owner >= 4 || s_Owner == Players::LocalMultiplayerSlot() || !g_Sensors[s_Owner].m_Built) {
             s_Original->second(p_Situation, p_Context);
             return;
@@ -1060,7 +1066,7 @@ namespace {
 
     void __fastcall OnDisguiseUpdate(uintptr_t p_Sensor, uintptr_t p_A) {
         bool s_Others = false;
-        if (Role() == 1 && CheckLevel()) {
+        if (g_PerPlayerDisguise && Role() == 1 && CheckLevel()) {
             for (int i = 0; i < 4; ++i) {
                 s_Others |= i != Players::LocalMultiplayerSlot() && g_Sensors[i].m_Built && g_Sensors[i].m_HasDisguise;
             }
@@ -1158,7 +1164,7 @@ namespace {
         for (auto& s_Cover : g_Covers) {
             s_Cover.m_Valid = false;
         }
-        if (Role() != 1 || !CheckLevel()) {
+        if (!g_PerPlayerCover || Role() != 1 || !CheckLevel()) {
             return;
         }
 
@@ -1486,6 +1492,22 @@ std::string Heroes::Describe() {
         }
     }
     return s_Text;
+}
+
+bool Heroes::Switch(const std::string& p_Part, bool p_On) {
+    for (auto& [s_Name, s_Flag] : std::initializer_list<std::pair<const char*, std::atomic<bool>*>> {
+             { "perception", &g_PerPlayerPerception },
+             { "cover", &g_PerPlayerCover },
+             { "behaviour", &g_PerPlayerBehavior },
+             { "situations", &g_PerPlayerSituations },
+             { "disguise", &g_PerPlayerDisguise },
+         }) {
+        if (p_Part == s_Name) {
+            *s_Flag = p_On;
+            return true;
+        }
+    }
+    return false;
 }
 
 void Heroes::Uninstall() {

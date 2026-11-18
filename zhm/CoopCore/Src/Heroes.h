@@ -16,6 +16,10 @@ namespace Heroes {
     // each frame on the main thread.
     void Update();
 
+    // Switches a per-player part of the AI on or off: perception, cover,
+    // behaviour, situations, disguise. False for an unknown part.
+    bool Switch(const std::string& p_Part, bool p_On);
+
     // Debugging: counters and each player's trespassing flag.
     std::string Describe();
 
