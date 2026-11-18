@@ -15,7 +15,7 @@
 #include <MinHook.h>
 #include <Windows.h>
 
-#include <atomic>
+#include <algorithm>
 #include <cstdio>
 #include <cmath>
 #include <cstring>
@@ -115,7 +115,6 @@ namespace {
         std::map<uintptr_t, uint32_t> m_ZoneFlags; // zone node, its +0x3C..+0x3F
         uintptr_t m_ZoneList[3]; // the disguise sensor's +0x18, +0x20, +0x28
         bool m_HasZoneList;
-        int32_t m_Perceptible; // the Hitman's perceptible id (0: unknown)
     };
     Sensor g_Sensors[4] {};
     ULONGLONG g_SentAt = 0;
@@ -126,6 +125,10 @@ namespace {
 
     std::mutex g_FocusMutex;
     std::map<uintptr_t, int> g_Focus; // actor, player slot (see ChooseFocus)
+    // NPCs' relations to other players that we hold a reference to (as
+    // ZKnowledge+0x48 does for the local one; see PerceiveFor): actor and
+    // player slot, relation.
+    std::map<std::pair<uintptr_t, int>, uintptr_t> g_Relations;
     int g_Passes = 0, g_Sent = 0, g_ReceivedCount = 0, g_Copied = 0;
 
     uintptr_t Game() {
@@ -152,8 +155,10 @@ namespace {
             s_Sensor = Sensor {};
         }
         {
+            // The level's relations go with it: drop ours without releasing.
             std::lock_guard s_Lock(g_FocusMutex);
             g_Focus.clear();
+            g_Relations.clear();
         }
         std::lock_guard s_Lock(g_Mutex);
         g_Received.clear();
@@ -307,6 +312,13 @@ namespace {
     }
 
     void __fastcall OnUpdate(uintptr_t p_Sensor) {
+        // The update perceives a batch of NPCs from the next actor index and
+        // completes the sensor's cycle (copies its totals, resets them) when
+        // it reaches the last one. NPCs focused on other players add to
+        // those players' sensors during the local batch, so their passes
+        // start from the same index and complete in the same frame.
+        int32_t s_BatchStart = 0;
+        Memory::Read(Game() + c_NextActorRva, s_BatchStart);
         g_Update(p_Sensor);
         if (t_HeroPass || Role() != 1 || !CheckLevel()) {
             return;
@@ -331,6 +343,7 @@ namespace {
 
             int32_t s_NextActor = 0;
             Memory::Read(Game() + c_NextActorRva, s_NextActor);
+            Memory::Write(Game() + c_NextActorRva, &s_BatchStart, sizeof(s_BatchStart));
             ++g_Passes;
             t_HeroPass = true;
             Actions::RunAsPlayer(i, &HeroPass, &g_Sensors[i]);
@@ -344,13 +357,29 @@ namespace {
         }
     }
 
-    // NPC focus. The per-NPC perception (0x1404201A0, then 0x1404228B0;
-    // (sensor, actor entry), the actor at entry+0x8) judges "the Hitman" of
-    // the sensor it is given and keeps one knowledge record per NPC (actor
-    // +0x2E8 vf 0xA0; attention at +0x64). Each NPC deals with one player:
-    // it keeps its focus while it has attention on them, otherwise takes the
-    // nearest player. An NPC focused on another player perceives with that
-    // player's sensor, as that player.
+    // NPC focus. The AI knows characters through knowledge nodes (pool
+    // DAT_14307B868, 0x200 each, refcount +0x1F0) and keeps what one node
+    // knows about another in relations (0xA0 each, refcount +0x8, timed facts
+    // at +0x20, count +0x40; map DAT_1429AA4E0 keyed by the two nodes'
+    // indices). "The Hitman" is one node: the condition set of the actor
+    // manager's hitman sensor (*0x1430DF5B0), which some 250 functions read.
+    // An NPC's ZKnowledge (IActor vf 0xA0 at actor+0x2E8: its node at +0x18,
+    // attention +0x64) caches its relation to that node at +0x48
+    // (0x14017ABC0), and the per-NPC perception (0x1404201A0, then
+    // 0x1404228B0; (sensor, actor entry), the actor at entry+0x8) reads and
+    // writes that relation, whatever sensor it is given.
+    //
+    // Each NPC deals with one player (see ChooseFocus). An NPC focused on
+    // another player perceives as that player, with that player's sensor in
+    // the actor manager (so their node is "the Hitman") and its relation to
+    // them at +0x48.
+    constexpr uintptr_t c_NodePoolRva = 0x307B868;
+    constexpr uintptr_t c_RelationMapRva = 0x29AA4E0;
+    constexpr uintptr_t c_FindRelationRva = 0x12E480;
+    constexpr uintptr_t c_RelationRva = 0x179F40; // (knowledge, out*, node*): finds or makes one; drops a node ref
+    constexpr uintptr_t c_FactPoolRva = 0x30DDBA0;
+    constexpr uintptr_t c_GameTimeRva = 0x3C1C8A0;
+    constexpr uint32_t c_SeesFact = 0x42; // AIET_InSight
 
     bool PositionOf(void* p_Spatial, float (&p_Out)[3]) {
         __try {
@@ -377,18 +406,119 @@ namespace {
         }
     }
 
+    uintptr_t KnowledgeOf(uintptr_t p_Actor) {
+        // IActor at actor+0x2E8, vf 0xA0: the actor's ZKnowledge.
+        const uintptr_t s_Actor = p_Actor + 0x2E8;
+        uintptr_t s_Vtable = 0, s_Get = 0, s_Knowledge = 0;
+        if (Memory::Read(s_Actor, s_Vtable) && s_Vtable && Memory::Read(s_Vtable + 0xA0, s_Get) &&
+            Memory::Call(s_Get, { s_Actor, 0, 0, 0 }, s_Knowledge)) {
+            return s_Knowledge;
+        }
+        return 0;
+    }
+
     float Attention(uintptr_t p_Actor) {
-        // An object embedded at actor+0x2E8 (its vtable first).
-        const uintptr_t s_Knowledge = p_Actor + 0x2E8;
-        uintptr_t s_Vtable = 0, s_Get = 0, s_Record = 0;
+        const uintptr_t s_Knowledge = KnowledgeOf(p_Actor);
         float s_Attention = 0.f;
-        if (Memory::Read(s_Knowledge, s_Vtable) && s_Vtable && Memory::Read(s_Vtable + 0xA0, s_Get) &&
-            Memory::Call(s_Get, { s_Knowledge, 0, 0, 0 }, s_Record) && s_Record) {
-            Memory::Read(s_Record + 0x64, s_Attention);
+        if (s_Knowledge) {
+            Memory::Read(s_Knowledge + 0x64, s_Attention);
         }
         return s_Attention;
     }
 
+    uint32_t NodeIndex(uintptr_t p_Node) {
+        uintptr_t s_Pool = 0;
+        Memory::Read(Game() + c_NodePoolRva, s_Pool);
+        return static_cast<uint32_t>((p_Node - s_Pool) >> 9);
+    }
+
+    // The NPC's existing relation to a player's node, or 0.
+    uintptr_t FindRelation(uintptr_t p_Knowledge, uintptr_t p_Node) {
+        uintptr_t s_Node = 0, s_Relation = 0, s_Result;
+        if (!Memory::Read(p_Knowledge + 0x18, s_Node) || !s_Node || !p_Node ||
+            !Memory::Call(Game() + c_FindRelationRva,
+                          { Game() + c_RelationMapRva, reinterpret_cast<uintptr_t>(&s_Relation), NodeIndex(s_Node), NodeIndex(p_Node) },
+                          s_Result)) {
+            return 0;
+        }
+        return s_Relation;
+    }
+
+    // The NPC's relation to a player's node, made if missing, with one
+    // reference held by us.
+    uintptr_t HeldRelation(uintptr_t p_Actor, uintptr_t p_Knowledge, int p_Slot, uintptr_t p_Node) {
+        // The call takes over one reference to the node.
+        InterlockedIncrement(reinterpret_cast<volatile LONG*>(p_Node + 0x1F0));
+        uintptr_t s_Node = p_Node, s_Relation = 0, s_Result;
+        if (!Memory::Call(Game() + c_RelationRva,
+                          { p_Knowledge, reinterpret_cast<uintptr_t>(&s_Relation), reinterpret_cast<uintptr_t>(&s_Node), 0 }, s_Result) ||
+            !s_Relation) {
+            return 0;
+        }
+        std::lock_guard s_Lock(g_FocusMutex);
+        uintptr_t& s_Held = g_Relations[{ p_Actor, p_Slot }];
+        if (s_Held != s_Relation) {
+            int32_t s_References = 0;
+            Memory::Read(s_Relation + 8, s_References);
+            ++s_References;
+            Memory::Write(s_Relation + 8, &s_References, sizeof(s_References));
+            s_Held = s_Relation;
+        }
+        return s_Relation;
+    }
+
+    // What an NPC's relation to a player says now. Fact ids are
+    // EAIEventType (SDK Enums.h): sight sets AIET_InSight, a player's shots
+    // AIET_SoundHitmanGunShot and the like, each for a while.
+    struct Awareness {
+        bool m_Sees = false;
+        int64_t m_Latest = INT64_MIN; // start of the newest active fact
+    };
+
+    Awareness AwarenessOf(uintptr_t p_Relation) {
+        Awareness s_Awareness;
+        uint32_t s_Count = 0;
+        uintptr_t s_Pool = 0;
+        int64_t s_Now = 0;
+        if (!p_Relation || !Memory::Read(p_Relation + 0x40, s_Count) || !Memory::Read(Game() + c_FactPoolRva, s_Pool) || !s_Pool ||
+            !Memory::Read(Game() + c_GameTimeRva, s_Now)) {
+            return s_Awareness;
+        }
+        for (uint32_t i = 0; i < s_Count && i < 16; ++i) {
+            uint16_t s_Index = 0;
+            uint32_t s_Fact[3] = {}; // id (top bit: inactive), start, end (game time >> 12; -1: never)
+            if (!Memory::Read(p_Relation + 0x20 + i * 2, s_Index) || !Memory::Read(s_Pool + s_Index * 0xCull, s_Fact, sizeof(s_Fact))) {
+                break;
+            }
+            const int64_t s_End = s_Fact[2] == 0xFFFFFFFF ? INT64_MAX : static_cast<int64_t>(s_Fact[2]) << 12;
+            if ((s_Fact[0] & 0x80000000) || s_End <= s_Now) {
+                continue;
+            }
+            s_Awareness.m_Sees |= s_Fact[0] == c_SeesFact;
+            s_Awareness.m_Latest = (std::max)(s_Awareness.m_Latest, static_cast<int64_t>(s_Fact[1]) << 12);
+        }
+        return s_Awareness;
+    }
+
+    Awareness AwarenessOf(uintptr_t p_Knowledge, int p_Slot) {
+        uintptr_t s_Relation = 0;
+        if (p_Slot == Players::LocalMultiplayerSlot()) {
+            Memory::Read(p_Knowledge + 0x48, s_Relation);
+        }
+        else {
+            s_Relation = FindRelation(p_Knowledge, g_Sensors[p_Slot].m_Words[0]);
+        }
+        return AwarenessOf(s_Relation);
+    }
+
+    bool Sees(uintptr_t p_Knowledge, int p_Slot) {
+        return AwarenessOf(p_Knowledge, p_Slot).m_Sees;
+    }
+
+    // The focus: kept while the NPC has attention (it is about the focus);
+    // otherwise the player it sees, else the one it has the newest active
+    // fact about (heard shooting, ...), else the nearest; ties go to the
+    // nearest.
     int ChooseFocus(uintptr_t p_Actor) {
         const int s_Local = Players::LocalMultiplayerSlot();
         int s_Current = s_Local;
@@ -407,16 +537,21 @@ namespace {
         if (!PositionOf(ActorSpatial(p_Actor), s_Npc)) {
             return s_Current;
         }
+        const uintptr_t s_Knowledge = KnowledgeOf(p_Actor);
         int s_Best = s_Local;
+        Awareness s_BestAwareness;
         float s_BestDistance = 1e30f;
         for (int i = 0; i < 4; ++i) {
             float s_Hero[3];
             if (!Players::Hitman(i) || (i != s_Local && !g_Sensors[i].m_Built) || !PositionOf(Players::Spatial(i), s_Hero)) {
                 continue;
             }
+            const Awareness s_Awareness = s_Knowledge ? AwarenessOf(s_Knowledge, i) : Awareness {};
             const float s_Dx = s_Hero[0] - s_Npc[0], s_Dy = s_Hero[1] - s_Npc[1], s_Dz = s_Hero[2] - s_Npc[2];
             const float s_Distance = s_Dx * s_Dx + s_Dy * s_Dy + s_Dz * s_Dz;
-            if (s_Distance < s_BestDistance) {
+            const auto s_Rank = std::tuple { s_Awareness.m_Sees, s_Awareness.m_Latest, -s_Distance };
+            if (s_Rank > std::tuple { s_BestAwareness.m_Sees, s_BestAwareness.m_Latest, -s_BestDistance }) {
+                s_BestAwareness = s_Awareness;
                 s_BestDistance = s_Distance;
                 s_Best = i;
             }
@@ -427,12 +562,29 @@ namespace {
     struct PerceiveCall {
         Perceive_t m_Function;
         uintptr_t m_Sensor;
-        uintptr_t m_Actor;
+        uintptr_t m_Entry;
+        uintptr_t m_Knowledge;
+        uintptr_t m_Relation;
     };
 
+    // Runs as the focus player, with their sensor in the actor manager and
+    // the NPC's relation to them as its hero relation.
     void RunPerceive(void* p_Call) {
         const auto& s_Call = *static_cast<PerceiveCall*>(p_Call);
-        s_Call.m_Function(s_Call.m_Sensor, s_Call.m_Actor);
+        uintptr_t s_HostSensor = 0, s_HostRelation = 0;
+        if (!Memory::Read(Game() + c_HitmanSensorFieldRva, s_HostSensor) || !s_HostSensor ||
+            !Memory::Read(s_Call.m_Knowledge + 0x48, s_HostRelation)) {
+            return;
+        }
+        Memory::Write(Game() + c_HitmanSensorFieldRva, &s_Call.m_Sensor, sizeof(uintptr_t));
+        Memory::Write(s_Call.m_Knowledge + 0x48, &s_Call.m_Relation, sizeof(uintptr_t));
+        __try {
+            s_Call.m_Function(s_Call.m_Sensor, s_Call.m_Entry);
+        }
+        __finally {
+            Memory::Write(s_Call.m_Knowledge + 0x48, &s_HostRelation, sizeof(uintptr_t));
+            Memory::Write(Game() + c_HitmanSensorFieldRva, &s_HostSensor, sizeof(uintptr_t));
+        }
     }
 
     // Runs one of the two perception steps for the NPC's focus.
@@ -462,92 +614,15 @@ namespace {
             return;
         }
 
-        PerceiveCall s_Call { p_Function, reinterpret_cast<uintptr_t>(g_Sensors[s_Focus].m_Words), p_Entry };
+        const uintptr_t s_Knowledge = KnowledgeOf(s_Actor);
+        const uintptr_t s_Relation = s_Knowledge ? HeldRelation(s_Actor, s_Knowledge, s_Focus, g_Sensors[s_Focus].m_Words[0]) : 0;
+        if (!s_Relation) {
+            // Without the NPC's relation to the player it would judge the
+            // local one; skip it this round.
+            return;
+        }
+        PerceiveCall s_Call { p_Function, reinterpret_cast<uintptr_t>(g_Sensors[s_Focus].m_Words), p_Entry, s_Knowledge, s_Relation };
         Actions::RunAsPlayer(s_Focus, &RunPerceive, &s_Call);
-    }
-
-    // Sight. The visibility sensor's result step (0x14042E400) turns a
-    // sighted perceptible into the NPC's "sees the Hitman" only when its id
-    // equals the sensor's hero id: at 0x14042E55E, MOV EAX,[RBP+0x1A8]
-    // (6 bytes; RBP the sensor, RDI the NPC's entry, actor at [RDI+8]) right
-    // before CMP [RBX],EAX. That load is replaced by a stub that asks
-    // FocusHeroId for the NPC's focus player's perceptible id and returns to
-    // 0x14042E564. A character's perceptible id: its interface 0x144628D48,
-    // vf 0x28.
-    constexpr uintptr_t c_SightCompareRva = 0x42E55E;
-    constexpr uintptr_t c_SightCompareNextRva = 0x42E564;
-    constexpr uintptr_t c_PerceptibleInterfaceRva = 0x4628D48;
-
-    int32_t PerceptibleOf(int p_Slot) {
-        int32_t& s_Cached = g_Sensors[p_Slot].m_Perceptible;
-        if (s_Cached) {
-            return s_Cached;
-        }
-        const auto s_Entity = reinterpret_cast<uintptr_t>(Players::EntityRef(p_Slot));
-        uintptr_t s_Interface = 0, s_Vtable = 0, s_Get = 0, s_Id = 0;
-        if (s_Entity && Memory::Call(Game() + c_QueryInterfaceRva, { s_Entity, Game() + c_PerceptibleInterfaceRva, 0, 0 }, s_Interface) &&
-            s_Interface && Memory::Read(s_Interface, s_Vtable) && Memory::Read(s_Vtable + 0x28, s_Get) &&
-            Memory::Call(s_Get, { s_Interface, 0, 0, 0 }, s_Id)) {
-            s_Cached = static_cast<int32_t>(s_Id);
-        }
-        return s_Cached;
-    }
-
-    std::atomic<int> g_SightCalls { 0 }, g_SightRedirected { 0 };
-
-    int32_t __fastcall FocusHeroId(uintptr_t p_VisibilitySensor, uintptr_t p_Entry) {
-        ++g_SightCalls;
-        int32_t s_Hero = 0;
-        Memory::Read(p_VisibilitySensor + 0x1A8, s_Hero);
-        uintptr_t s_Actor = 0;
-        if (!Memory::Read(p_Entry + 8, s_Actor) || !s_Actor) {
-            return s_Hero;
-        }
-
-        int s_Focus = -1;
-        {
-            std::lock_guard s_Lock(g_FocusMutex);
-            const auto s_Found = g_Focus.find(s_Actor);
-            if (s_Found != g_Focus.end()) {
-                s_Focus = s_Found->second;
-            }
-        }
-        if (s_Focus < 0 || s_Focus == Players::LocalMultiplayerSlot()) {
-            return s_Hero;
-        }
-        const int32_t s_Id = PerceptibleOf(s_Focus);
-        if (s_Id) {
-            ++g_SightRedirected;
-        }
-        return s_Id ? s_Id : s_Hero;
-    }
-
-    // push rcx, rdx, r8..r11; sub rsp,0x20; mov rcx,rbp; mov rdx,rdi;
-    // mov rax,FocusHeroId; call rax; add rsp,0x20; pop r11..r8, rdx, rcx;
-    // jmp [rip]; dq next.
-    void* BuildSightStub() {
-        const uint8_t s_Code[] = {
-            0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, // pushes
-            0x48, 0x83, 0xEC, 0x20,                                     // sub rsp, 0x20
-            0x48, 0x89, 0xE9,                                           // mov rcx, rbp
-            0x48, 0x89, 0xFA,                                           // mov rdx, rdi
-            0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,                         // mov rax, imm64
-            0xFF, 0xD0,                                                 // call rax
-            0x48, 0x83, 0xC4, 0x20,                                     // add rsp, 0x20
-            0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59, // pops
-            0xFF, 0x25, 0, 0, 0, 0,                                     // jmp [rip]
-            0, 0, 0, 0, 0, 0, 0, 0,                                     // next
-        };
-        auto* s_Stub = static_cast<uint8_t*>(VirtualAlloc(nullptr, sizeof(s_Code), MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
-        if (!s_Stub) {
-            return nullptr;
-        }
-        memcpy(s_Stub, s_Code, sizeof(s_Code));
-        const auto s_Function = reinterpret_cast<uint64_t>(&FocusHeroId);
-        const uint64_t s_Next = Game() + c_SightCompareNextRva;
-        memcpy(s_Stub + 22, &s_Function, 8);
-        memcpy(s_Stub + sizeof(s_Code) - 8, &s_Next, 8);
-        return s_Stub;
     }
 
     void __fastcall OnPerceive(uintptr_t p_Sensor, uintptr_t p_Actor) {
@@ -749,20 +824,24 @@ std::string Heroes::NearestNpc(int p_Slot) {
 
 std::string Heroes::Describe() {
     char s_Text[512];
-    int s_Focus[4] = {};
+    int s_Focus[4] = {}, s_Seeing[4] = {};
+    size_t s_Relations = 0;
     {
         std::lock_guard s_Lock(g_FocusMutex);
+        s_Relations = g_Relations.size();
         for (const auto& [s_Actor, s_Slot] : g_Focus) {
             if (s_Slot >= 0 && s_Slot < 4) {
                 ++s_Focus[s_Slot];
+                const uintptr_t s_Knowledge = KnowledgeOf(s_Actor);
+                s_Seeing[s_Slot] += s_Knowledge && Sees(s_Knowledge, s_Slot);
             }
         }
     }
     int s_Length = snprintf(s_Text, sizeof(s_Text),
-                            "role %d passes %d sent %d received %d copied %d; NPCs focused on 0..3: %d %d %d %d; sight checks %d redirected %d "
-                            "(client perceptible %d);",
-                            Role(), g_Passes, g_Sent, g_ReceivedCount, g_Copied, s_Focus[0], s_Focus[1], s_Focus[2], s_Focus[3],
-                            g_SightCalls.load(), g_SightRedirected.load(), g_Sensors[1].m_Perceptible);
+                            "role %d passes %d sent %d received %d copied %d; NPCs focused on 0..3: %d %d %d %d, seeing their focus: %d %d %d %d, "
+                            "relations held %zu;",
+                            Role(), g_Passes, g_Sent, g_ReceivedCount, g_Copied, s_Focus[0], s_Focus[1], s_Focus[2], s_Focus[3], s_Seeing[0],
+                            s_Seeing[1], s_Seeing[2], s_Seeing[3], s_Relations);
     {
         std::lock_guard s_Lock(g_FocusMutex);
         for (const auto& [s_Actor, s_Slot] : g_Focus) {
@@ -787,13 +866,6 @@ std::string Heroes::Describe() {
 
 void Heroes::Install() {
     Net::Listen(c_HeroMessage, &OnHeroMessage);
-
-    void* s_Original = nullptr;
-    const auto s_Compare = reinterpret_cast<void*>(Game() + c_SightCompareRva);
-    void* s_Stub = BuildSightStub();
-    if (!s_Stub || MH_CreateHook(s_Compare, s_Stub, &s_Original) != MH_OK || MH_EnableHook(s_Compare) != MH_OK) {
-        Logger::Warn("[CoopProbe] could not patch the sight comparison");
-    }
 
     for (const auto [s_Rva, s_Detour, s_Original] : {
              std::tuple { c_UpdateRva, reinterpret_cast<void*>(&OnUpdate), reinterpret_cast<void**>(&g_Update) },
