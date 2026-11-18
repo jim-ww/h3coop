@@ -104,6 +104,17 @@ it for the first seconds after spawn through the game's own
 modes at `ZHitman5+0xAA8`, current one at `+0xAA0`); after that it walks
 and stays in sync. Why it never leaves cover on its own is still open.
 
+Movement flags: part of the Hitman flags (`ZHitman5+0xE28`) is derived from
+the current movement mode on each mode change (`0x1402EB6C0`: 0x10000000
+type 4, 0x8000000 types 2/5/6/7, ...), but `ZHeroGameStateReplicator`'s read
+(`0x1400EBD80`) overwrites the whole word on every non-controlling machine.
+A remote Hitman's movement bits then described its owner's mode while the
+local copy simulated another, and code that pairs the bit with the local
+mode object (`GetMode4Entity`, `0x1402E4C30`, used by the overlap check
+`0x1402ED580` and the agility check `0x14076E110`) read an empty entity and
+faulted on the host. `HitmanUpdate.cpp` re-derives the movement bits from the
+local mode after each read (not tested live; the guards stay until it is).
+
 ## Actions
 
 World actions (doors, closets, item pickups) are `ZHM5Action`s with

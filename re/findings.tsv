@@ -1,9 +1,9 @@
 # Our findings in HITMAN3.exe 3.290.1, for annotate.sh: address, kind, name, comment.
 # Plain names are confirmed; a _maybe suffix marks a name we are only half sure of (the comment says what is unconfirmed).
-0x1402ed580	function	h3coop::CharacterOverlapCheck	Keeps a moving character apart from up to five others. Faults reading +0x100 when the Hitman's flag entity is empty (host running the other player's Hitman). CoopCore guards it.
-0x14076e110	function	ZMovementAgility::h3coop_AgilityCheck	Vault/climb check reached from ZMovementAgility vtable slot 5. Faults in 0x140c79740 on an empty flag entity. CoopCore guards it.
+0x1402ed580	function	h3coop::CharacterOverlapCheck	Keeps a Hitman in a type 4 movement mode (+0xC39, from the mode's flag 0x400) apart from up to five NPCs, using GetMode4Entity. Faulted on remote Hitmen whose replicated flags said another mode (fixed by re-deriving the movement bits after the hero state read; still guarded).
+0x14076e110	function	ZMovementAgility::h3coop_AgilityCheck	Vault/climb check reached from ZMovementAgility vtable slot 5; with flag bit 0x10000000 set it reads GetMode4Entity and faulted in 0x140c79740 when the local copy was not in that mode (fixed as for the overlap check; still guarded).
 0x140c79740	function	h3coop::AgilityTargetFromEntity	Copies an entity ref (rdx) and reads +0x134 of its interface without a null check.
-0x1402e4c30	function	ZHitman5::h3coop_GetFlagEntity	Slot 0x208 of ZHitman5's interface at +0x320. Returns the entity ref at [this+0x7a8]+0xd0 only while bit 0x10000000 of [this+0xb08] (ZHitman5+0xe28) is set, else empty.
+0x1402e4c30	function	ZHitman5::GetMode4Entity	ICharacterMovementState (ZHitman5+0x320) vf65: the entity at +0xD0 of movement mode slot 4 (ZHitman5+0xAC8) while flag bit 0x10000000 (current mode type 4) is set, else empty.
 0x140c56050	function	h3coop::ReportMissingMatchResources	Reports missing resources for a match: (self, TArray<ZString>* missing, ?, ?).
 0x140d21870	function	h3coop::RequiredMatchResources	Lists resources a match's contract needs into TArray<ZString>* out. Empty list makes a joining game leave.
 0x140115750	function	h3coop::CreatePlayerGhostReplicas	Creates a ZPlayerCharacterGhostReplica for each player owned by this machine (sends that player's character state).
@@ -125,3 +125,6 @@
 0x1401ba170	function	ZHM5SingleDoor2::Lock	IHM5Door (door+0xB8) vf20, shared with ZHM5DoubleDoor2: sets the lock entity at [door+0x188] (+0x18 vf 0x38), fires the Locked output pin, closes the door if open.
 0x1401ba200	function	ZHM5SingleDoor2::Unlock	IHM5Door (door+0xB8) vf21, shared with ZHM5DoubleDoor2: clears the lock entity, fires the Unlocked output pin.
 0x1401a8100	function	ZDoorActionEntity::pin_Lock	Locks every door in its list (+0x18, {ref, IHM5Door}) through IHM5Door vf20; 0x6d48b5d9 unlocks (vf21).
+0x1402eb6c0	function	ZHitman5::UpdateMovementFlags	Derives the movement bits of ZHitman5+0xE28 from the current movement mode (+0xAA0, type +0x28): 0x8000000 types 2/5/6/7, 0x10000000 type 4, 0x40000000 type 5, 0x200000000 type 0x24, ... Called from ChangeMovement.
+0x1402ea770	function	ZHitman5::ApplyMovementModeFlags_maybe	(hitman, mode, ?, ?): applies a movement mode's flags (mode+0x20): +0xC38 from bit 1, +0xC39 from bit 0x400, collision layers from 0x100, ...
+0x1400ebd80	function	ZHeroGameStateReplicator::Read	vf17: reads the controlling machine's Hitman flags straight into [this+0x88]+0xE28, then four state values (+0x90..+0x98).

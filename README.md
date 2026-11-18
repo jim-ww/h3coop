@@ -82,7 +82,9 @@ Open:
 - the client cannot fight in melee or disguise (not retested)
 - the menu UI sometimes crashes on mission entry after the planning data
   substitution (cause not found)
-- the host crashes in movement code with two Hitmen; two checks are guarded
+- the host crash in movement code with two Hitmen: cause found and fixed
+  (replicated flags described the owner's movement mode, `HitmanUpdate.cpp`),
+  not tested live; the two checks stay guarded
 
 ## Next
 
@@ -93,7 +95,7 @@ Open:
    (`docs/replication.md` is the map of who owns what); items model in
    `docs/items.md`
 3. The cause of the spawn cover, so the switch is not needed.
-4. The host crash in movement code (overlap and agility checks).
+4. Retest the movement crash fix; drop the guards once it holds.
 5. Remove the contract shortcuts (Austria location, sniper rifles and
    scoring), proper characters and loadouts.
 6. Automated test start: one command launches both games and the probe
