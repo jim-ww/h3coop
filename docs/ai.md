@@ -336,6 +336,28 @@ the same time on job threads would see them; the per-actor job seen so far
   - So one situation instance serves one hero at a time. Two players
     trespassing in front of different guards need two instances; running a
     single instance as different players would mix their state.
+- The AI tick (`0x14016D2F0`, host; clients return early) in order:
+  behaviour scheduling (`0x140170740` / `0x140170340`: which actors get
+  their behaviour tree re-evaluated this frame, flags in the behaviour
+  slot), the sensors (`ZActorManager::FrameUpdate_maybe`), the situation
+  manager (`0x140141440`, `ZActorManager+0x10FB0`: each situation's update,
+  vf `0x110`, list `+0x74CE0` = `ZActorManager+0x85C90`), then behaviour tree
+  evaluation for the scheduled actors (`0x14043B2E0` → `0x14043BC20` per
+  actor). All of it runs one after another on the calling thread.
+- Behaviour service (`Globals::BehaviorService`, `0x14305D400`): a 0xF8-byte
+  slot per actor index (`ZActor+0x119C`) from +8: actor +8, re-evaluate
+  flag +0x20, flags +0x2C, chosen behaviour +0x78, active behaviour object
+  +0xE0 (a `ZActiveBehavior`: vf1 its update, vf2 animation events, vf5 its
+  output for the animation job). `0x14043BC20` evaluates the actor's
+  compiled behaviour tree and picks the next behaviour.
+- Per-actor animation work runs in job-system lambdas (`0x1404384A0`
+  schedules them; `0x14014A260` reads each actor's active behaviour output),
+  so those parts may run on several threads at once. A global swap (hitman
+  sensor field, `ZKnowledge+0x48`) is only safe in the sequential steps
+  above (perception, situation updates, behaviour tree evaluation), not
+  inside those jobs. Where the behaviour objects' own update (vf1) runs is
+  not found yet; it decides whether behaviours can run "as" their NPC's
+  focus player the way perception does.
 - The client's "being watched" HUD value (visibility sensor +0x200) is only
   computed for the host.
 - `ZKnowledge` attention is one per NPC: a focus switch keeps it (focus only

@@ -128,3 +128,9 @@
 0x1402eb6c0	function	ZHitman5::UpdateMovementFlags	Derives the movement bits of ZHitman5+0xE28 from the current movement mode (+0xAA0, type +0x28): 0x8000000 types 2/5/6/7, 0x10000000 type 4, 0x40000000 type 5, 0x200000000 type 0x24, ... Called from ChangeMovement.
 0x1402ea770	function	ZHitman5::ApplyMovementModeFlags_maybe	(hitman, mode, ?, ?): applies a movement mode's flags (mode+0x20): +0xC38 from bit 1, +0xC39 from bit 0x400, collision layers from 0x100, ...
 0x1400ebd80	function	ZHeroGameStateReplicator::Read	vf17: reads the controlling machine's Hitman flags straight into [this+0x88]+0xE28, then four state values (+0x90..+0x98).
+0x14016d2f0	function	ZActorManager::AITick_maybe	Host AI tick (clients with network system 26 return early): behaviour scheduling (0x140170740 / 0x140170340), FrameUpdate_maybe (sensors), the situation manager (0x140141440), behaviour tree evaluation (0x14043b2e0), newly activated actors (0x14043b3c0). Looks up the local player.
+0x140141440	function	ZSituationManager::Update_maybe	ZActorManager+0x10FB0: updates every situation (list +0x74CE0, count +0x74FC0; = ZActorManager+0x85C90) through vf 0x110.
+0x14043b2e0	function	ZBehaviorService::EvaluateActors_maybe	(service, index list, ?): runs 0x14043bc20 for each scheduled actor slot (0xF8 bytes per actor index from +8).
+0x14043bc20	function	ZBehaviorService::EvaluateActor_maybe	(slot, ?): evaluates the actor's compiled behaviour tree and stores the chosen behaviour at slot+0x78; the active ZActiveBehavior object is at slot+0xE0.
+0x1404384a0	function	AnimationJobs_maybe	Schedules per-actor JqCallable job lambdas and forwards animation events to each actor's active behaviour (vf2).
+0x14016aeb0	function	ZActorManager::ActivateActor_maybe	Adds an actor to the activated lists and gives its knowledge a relation to every active situation entity.
