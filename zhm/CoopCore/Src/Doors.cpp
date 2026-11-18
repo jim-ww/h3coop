@@ -13,6 +13,7 @@
 #include <map>
 #include <mutex>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -35,6 +36,19 @@ namespace {
     constexpr uintptr_t c_NetworkRva = 0x3194FD0;
     constexpr uint8_t c_DoorMessage = 3;
 
+    // Locks: IHM5Door (door+0xB8) vf20 0x1401BA170 locks (sets the door's
+    // lock entity at [door+0x188], fires its Locked output pin, closes the
+    // door if open), vf21 0x1401BA200 unlocks; single and double doors share
+    // both. They run from level logic and from actions (lockpicking, keys),
+    // which only the host runs. The host announces each change
+    // (c_LockMessage: key, locked); clients keep their own calls (level logic
+    // sets the initial locks on every machine) and apply the host's when
+    // their last known state of that door differs.
+    constexpr uintptr_t c_LockRva = 0x1BA170;
+    constexpr uintptr_t c_UnlockRva = 0x1BA200;
+    constexpr uintptr_t c_DoorInterface = 0xB8;
+    constexpr uint8_t c_LockMessage = 5;
+
 #pragma pack(push, 1)
     struct DoorMessage {
         uint64_t m_Key;
@@ -43,6 +57,19 @@ namespace {
         float m_Swing;
     };
 #pragma pack(pop)
+
+#pragma pack(push, 1)
+    struct LockMessage {
+        uint64_t m_Key;
+        uint8_t m_Locked;
+    };
+#pragma pack(pop)
+
+    using Lock_t = void(__fastcall*)(uintptr_t p_Door);
+    Lock_t g_Lock = nullptr;
+    Lock_t g_Unlock = nullptr;
+    std::vector<LockMessage> g_ReceivedLocks;
+    std::map<uint64_t, std::pair<uintptr_t, bool>> g_Locked; // key, the door and its last lock state seen here
 
     using Open_t = void(__fastcall*)(uintptr_t p_Door, uintptr_t* p_Opener, char p_A, char p_B);
     using Close_t = void(__fastcall*)(uintptr_t p_Door, uintptr_t* p_Ref);
@@ -102,6 +129,42 @@ namespace {
         }
     }
 
+    // p_Door is the IHM5Door interface.
+    void Locked(uintptr_t p_Door, bool p_Locked) {
+        const uint64_t s_Key = Entities::Key(p_Door - c_DoorInterface + 8);
+        if (!s_Key) {
+            return;
+        }
+        {
+            std::lock_guard s_Lock(g_Mutex);
+            g_Locked[s_Key] = { p_Door - c_DoorInterface, p_Locked };
+        }
+        if (Role() == 1) {
+            const LockMessage s_Message { s_Key, p_Locked };
+            Net::Send(c_LockMessage, &s_Message, sizeof(s_Message));
+        }
+    }
+
+    void __fastcall OnLock(uintptr_t p_Door) {
+        g_Lock(p_Door);
+        Locked(p_Door, true);
+    }
+
+    void __fastcall OnUnlock(uintptr_t p_Door) {
+        g_Unlock(p_Door);
+        Locked(p_Door, false);
+    }
+
+    void OnLockMessage(const uint8_t* p_Payload, size_t p_Size) {
+        if (p_Size < sizeof(LockMessage)) {
+            return;
+        }
+        LockMessage s_Message;
+        memcpy(&s_Message, p_Payload, sizeof(s_Message));
+        std::lock_guard s_Lock(g_Mutex);
+        g_ReceivedLocks.push_back(s_Message);
+    }
+
     void OnDoorMessage(const uint8_t* p_Payload, size_t p_Size) {
         if (p_Size < sizeof(DoorMessage)) {
             return;
@@ -142,9 +205,36 @@ namespace {
 
 void Doors::Update() {
     std::vector<DoorMessage> s_Received;
+    std::vector<LockMessage> s_Locks;
     {
         std::lock_guard s_Lock(g_Mutex);
         s_Received.swap(g_Received);
+        s_Locks.swap(g_ReceivedLocks);
+    }
+
+    for (const auto& s_Message : s_Locks) {
+        const uintptr_t s_Door = FindDoor(s_Message.m_Key);
+        if (!s_Door) {
+            Log("[CoopProbe] doors: no door {:#x} to lock", s_Message.m_Key);
+            continue;
+        }
+        {
+            // A state seen for another door object is from an earlier level.
+            std::lock_guard s_Lock(g_Mutex);
+            const auto s_Known = g_Locked.find(s_Message.m_Key);
+            if (s_Known != g_Locked.end() && s_Known->second == std::pair { s_Door, static_cast<bool>(s_Message.m_Locked) }) {
+                continue;
+            }
+        }
+        // Locking closes an open door: let that through as the host's.
+        uintptr_t s_Result;
+        t_Applying = true;
+        const bool s_Ok = Memory::Call(reinterpret_cast<uintptr_t>(s_Message.m_Locked ? &OnLock : &OnUnlock), { s_Door + c_DoorInterface, 0, 0, 0 },
+                                       s_Result);
+        t_Applying = false;
+        if (!s_Ok) {
+            Logger::Warn("[CoopProbe] applying the host's door lock faulted");
+        }
     }
 
     for (const auto& s_Message : s_Received) {
@@ -175,10 +265,13 @@ void Doors::Update() {
 
 void Doors::Install() {
     Net::Listen(c_DoorMessage, &OnDoorMessage);
+    Net::Listen(c_LockMessage, &OnLockMessage);
 
     for (const auto [s_Rva, s_Detour, s_Original] : {
              std::tuple { c_OpenRva, reinterpret_cast<void*>(&OnOpen), reinterpret_cast<void**>(&g_Open) },
              std::tuple { c_CloseRva, reinterpret_cast<void*>(&OnClose), reinterpret_cast<void**>(&g_Close) },
+             std::tuple { c_LockRva, reinterpret_cast<void*>(&OnLock), reinterpret_cast<void**>(&g_Lock) },
+             std::tuple { c_UnlockRva, reinterpret_cast<void*>(&OnUnlock), reinterpret_cast<void**>(&g_Unlock) },
          }) {
         const auto s_Target = reinterpret_cast<void*>(Game() + s_Rva);
         if (MH_CreateHook(s_Target, s_Detour, s_Original) != MH_OK || MH_EnableHook(s_Target) != MH_OK) {
