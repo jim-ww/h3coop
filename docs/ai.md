@@ -36,6 +36,9 @@ Built from the code, not tested live yet (2026-11-18), see Knowledge below:
 - the other players' passes start from the same NPC batch index as the
   host's, so their per-cycle totals complete in the same frame on maps
   with more than 100 NPCs.
+- sight rays to each player are culled by that player's own cover and
+  agility pose, as the game does for the hero (see Knowledge, "Sight and
+  cover").
 
 To test: client trespasses in front of a guard with the host away (attention
 should build, a situation should start); client shoots near NPCs (they should
@@ -235,6 +238,13 @@ relations between them (names in `re/findings.tsv`):
   +0x10, facts +0x18 (bits for ids < 6) and +0x20 (u16 indices into the fact
   pool `*0x1430DDBA0`, count +0x40), last known transform +0x50, its time
   +0x90.
+- Conditions on a node (`ConditionSet_Has` / `ConditionSet_Set`) are
+  `EAISharedEventType` (SDK `Enums.h`): `0x14` `AISET_Trespassing`, `0x8C`
+  `AISET_HMTrespassing`, `0x8D` `AISET_HMInEntryArea`, `0x89`
+  `AISET_BeingEscortedOut`, `0x2D` `AISET_InCover`, `0x0F` `AISET_Agility`,
+  `0x0C` `AISET_BeingWatched`, `0xB1` `AISET_Hunted`, `0xAF`
+  `AISET_InCombat`, `0x31` `AISET_WeaponEquipped`, `0x139`..`0x13B` gunshot
+  sounds, ...
 - Facts: 12 bytes `{id, start, end}` (times = game time `0x143C1C8A0` >> 12,
   end -1 = never; top bit of id = inactive). Fact ids are `EAIEventType`
   (SDK `Enums.h`): `0x42` `AIET_InSight`, `0x31`/`0x32` gunshot / Hitman
@@ -264,6 +274,29 @@ How events reach NPCs, per player:
 - Perception (`0x1404201A0`, `0x1404228B0`): reads the NPC's hero relation
   (+0x48) for sight and events, builds attention on `ZKnowledge`, sets
   knowledge facts and conditions, adds to the sensor's hero state.
+
+Checked in the code (2026-11-18): a Hitman's perceptible aspect
+(`ZPerceptibleAspect::vf6`) gets its node through the same entity search
+(`0x140179B70`) as `SetHero`, and hero nodes carry the id `SetHero` matches
+on (`KnowledgeNode_Create` sets +0x1E0 from the hero interface), so the node
+the client's sight facts go to is the node of the client's sensor.
+`ZActor::ReviveActor` passes `IActor::Knowledge()` (vf `0xA0`) to
+`ZKnowledge_SetHeroRelation`: the +0x48 perception reads is the one the game
+sets.
+
+### Sight and cover
+
+The visibility sensor (`0x14042CBB0`) casts rays from NPCs to every
+perceptible, but drops rays to the hero (+0x1A8, the local player's
+perceptible id) that its cover (`0x1404301E0`, `AISET_InCover`) or agility
+pose (`0x140430500`, `AISET_Agility`) shields, from a block the cover step
+(`0x14042FEF0`) fills each frame (+0x1B0 cover, +0x1C0 flags, +0x1C4
+position, +0x1D0 facing). Other characters get no such culling, so the
+client was easier to see in cover than the host. `Heroes.cpp` runs the cover
+step as each other player (their sensor in the actor manager, their
+perceptible id in the block) and, from a stub at both target comparisons
+(`0x14042D878`, `0x14042DAB9`: `CMP [RBX+0xC],EAX`), swaps in the block of
+the player the ray goes to.
 
 So everything an NPC learns about the client is already recorded on the
 host, on its relation to the client's node; what was missing was perception
