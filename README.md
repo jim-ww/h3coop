@@ -76,9 +76,9 @@ Open:
 - items: drops and pickups half work (see `docs/sync.md` and
   `docs/replication.md`, Items); work in progress
 - doors: lock state sync is built but not tested live
-- the AI's situations and behaviours have one hero (the host). NPC
-  perception of the client and per-player sight cover are built but not
-  tested live (`docs/ai.md`, Status)
+- multi-hero AI built but not tested live (`docs/ai.md`, Status): NPC
+  perception, sight cover, behaviours and situations run per NPC focus
+  player; the disguise sensor's NPC checks still judge the host only
 - the client cannot fight in melee or disguise (not retested)
 - the menu UI sometimes crashes on mission entry after the planning data
   substitution (cause not found)
@@ -88,8 +88,8 @@ Open:
 
 ## Next
 
-1. Multi-hero AI (`docs/ai.md`, Status): test perception of the client,
-   then situations and behaviour per player
+1. Multi-hero AI (`docs/ai.md`, Status): test it live, then the disguise
+   sensor's NPC checks per player
 2. Sync: `docs/sync.md` lists what works and what is broken for the
    client, the likely causes and the order to fix them
    (`docs/replication.md` is the map of who owns what); items model in
