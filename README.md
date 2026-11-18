@@ -75,7 +75,7 @@ Works:
 Open:
 - items: drops and pickups half work (see `docs/sync.md` and
   `docs/replication.md`, Items); work in progress
-- doors: lock state does not sync
+- doors: lock state sync is built but not tested live
 - the AI's situations and behaviours have one hero (the host). NPC
   perception of the client and per-player sight cover are built but not
   tested live (`docs/ai.md`, Status)

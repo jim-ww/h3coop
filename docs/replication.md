@@ -70,7 +70,15 @@ updates the active ones each frame (`0x1401B6D30`), closing them on a timer
 unless the local player stands in them. Every machine ran all of this, so
 doors drifted apart. `Doors.cpp`: the host announces each change (message 3:
 path key, open, `+0x344`, `+0x26C`); clients drop their own calls and apply
-the host's. Lock state is not synced yet.
+the host's.
+
+Locks go through `IHM5Door` (door+0xB8): vf20 `0x1401BA170` locks (sets the
+lock entity at [door+0x188], fires the Locked output pin, closes an open
+door), vf21 `0x1401BA200` unlocks; single and double doors share them. Level
+logic runs them on every machine, actions (lockpicks, keys) only on the
+host. The host announces each change (message 5: path key, locked); clients
+keep their own calls and apply the host's when the last state they saw for
+that door differs (built, not tested live).
 
 ## Hitman update
 
