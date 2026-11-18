@@ -335,6 +335,7 @@ namespace {
             g_SentAt = s_Now;
         }
 
+        bool s_Passed = false;
         for (int i = 0; i < 4; ++i) {
             if (i == s_Local || !Players::Hitman(i) || !Players::NetPlayer(i)) {
                 continue;
@@ -358,6 +359,16 @@ namespace {
                 SendState(i, g_Sensors[i]);
                 ++g_Sent;
             }
+            s_Passed = true;
+        }
+
+        // The area pass rebuilds the disguise sensor's hero keyword set
+        // (+0x40, and +0x60) in place, which the swaps do not cover: build
+        // the local player's again, or the disguise sensor's NPC batch (its
+        // enforcer check 0x1405AE980) would judge the last player's outfit.
+        uintptr_t s_Disguise = 0, s_Result;
+        if (s_Passed && Memory::Read(Game() + c_DisguiseSensorFieldRva, s_Disguise) && s_Disguise) {
+            Memory::Call(Game() + c_DisguiseAreaPassRva, { s_Disguise, 0, 0, 0 }, s_Result);
         }
     }
 
