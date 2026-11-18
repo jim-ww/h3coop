@@ -16,6 +16,7 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cmath>
 #include <cstring>
@@ -129,6 +130,8 @@ namespace {
     // ZKnowledge+0x48 does for the local one; see PerceiveFor): actor and
     // player slot, relation.
     std::map<std::pair<uintptr_t, int>, uintptr_t> g_Relations;
+    // Actors' running behaviour objects and the player each started with.
+    std::map<uintptr_t, std::pair<uintptr_t, int>> g_BehaviorFocus;
     int g_Passes = 0, g_Sent = 0, g_ReceivedCount = 0, g_Copied = 0;
 
     uintptr_t Game() {
@@ -159,6 +162,7 @@ namespace {
             std::lock_guard s_Lock(g_FocusMutex);
             g_Focus.clear();
             g_Relations.clear();
+            g_BehaviorFocus.clear();
         }
         std::lock_guard s_Lock(g_Mutex);
         g_Received.clear();
@@ -562,18 +566,22 @@ namespace {
         return s_Best;
     }
 
-    struct PerceiveCall {
-        Perceive_t m_Function;
+    // Running NPC code as its focus player: their sensor in the actor
+    // manager (their node is "the Hitman"), the NPC's relation to them as its
+    // hero relation (ZKnowledge+0x48), and their GUID as this machine's. Only
+    // in the AI tick's sequential steps (see docs/ai.md, Knowledge).
+    struct FocusCall {
+        void (*m_Call)(void*);
+        void* m_Context;
         uintptr_t m_Sensor;
-        uintptr_t m_Entry;
         uintptr_t m_Knowledge;
         uintptr_t m_Relation;
     };
 
-    // Runs as the focus player, with their sensor in the actor manager and
-    // the NPC's relation to them as its hero relation.
-    void RunPerceive(void* p_Call) {
-        const auto& s_Call = *static_cast<PerceiveCall*>(p_Call);
+    thread_local bool t_AsFocus = false;
+
+    void RunSwapped(void* p_Call) {
+        const auto& s_Call = *static_cast<FocusCall*>(p_Call);
         uintptr_t s_HostSensor = 0, s_HostRelation = 0;
         if (!Memory::Read(Game() + c_HitmanSensorFieldRva, s_HostSensor) || !s_HostSensor ||
             !Memory::Read(s_Call.m_Knowledge + 0x48, s_HostRelation)) {
@@ -581,16 +589,61 @@ namespace {
         }
         Memory::Write(Game() + c_HitmanSensorFieldRva, &s_Call.m_Sensor, sizeof(uintptr_t));
         Memory::Write(s_Call.m_Knowledge + 0x48, &s_Call.m_Relation, sizeof(uintptr_t));
+        t_AsFocus = true;
         __try {
-            s_Call.m_Function(s_Call.m_Sensor, s_Call.m_Entry);
+            s_Call.m_Call(s_Call.m_Context);
         }
         __finally {
-            Memory::Write(s_Call.m_Knowledge + 0x48, &s_HostRelation, sizeof(uintptr_t));
+            t_AsFocus = false;
+            // If the game set a new hero relation meanwhile (refcounted, see
+            // 0x14017ABC0), that one stays.
+            uintptr_t s_Now = 0;
+            if (Memory::Read(s_Call.m_Knowledge + 0x48, s_Now) && s_Now == s_Call.m_Relation) {
+                Memory::Write(s_Call.m_Knowledge + 0x48, &s_HostRelation, sizeof(uintptr_t));
+            }
             Memory::Write(Game() + c_HitmanSensorFieldRva, &s_HostSensor, sizeof(uintptr_t));
         }
     }
 
-    // Runs one of the two perception steps for the NPC's focus.
+    int FocusOf(uintptr_t p_Actor) {
+        std::lock_guard s_Lock(g_FocusMutex);
+        const auto s_Found = g_Focus.find(p_Actor);
+        return s_Found != g_Focus.end() ? s_Found->second : Players::LocalMultiplayerSlot();
+    }
+
+    enum class Focused { Local, Ran, Skipped };
+
+    // Runs p_Call as the NPC's focus player when that is another player
+    // (Ran), or tells the caller to run it as is (Local). Skipped: the NPC's
+    // relation to that player could not be had, so it would judge the local
+    // one; nothing ran.
+    Focused RunAsFocus(uintptr_t p_Actor, int p_Focus, void (*p_Call)(void*), void* p_Context) {
+        if (t_AsFocus || p_Focus == Players::LocalMultiplayerSlot() || p_Focus < 0 || p_Focus >= 4 || !g_Sensors[p_Focus].m_Built) {
+            return Focused::Local;
+        }
+        const uintptr_t s_Knowledge = KnowledgeOf(p_Actor);
+        const uintptr_t s_Relation = s_Knowledge ? HeldRelation(p_Actor, s_Knowledge, p_Focus, g_Sensors[p_Focus].m_Words[0]) : 0;
+        if (!s_Relation) {
+            return Focused::Skipped;
+        }
+        FocusCall s_Call { p_Call, p_Context, reinterpret_cast<uintptr_t>(g_Sensors[p_Focus].m_Words), s_Knowledge, s_Relation };
+        Actions::RunAsPlayer(p_Focus, &RunSwapped, &s_Call);
+        return Focused::Ran;
+    }
+
+    struct PerceiveCall {
+        Perceive_t m_Function;
+        uintptr_t m_Sensor;
+        uintptr_t m_Entry;
+    };
+
+    void RunPerceive(void* p_Call) {
+        const auto& s_Call = *static_cast<PerceiveCall*>(p_Call);
+        s_Call.m_Function(s_Call.m_Sensor, s_Call.m_Entry);
+    }
+
+    // Runs one of the two perception steps for the NPC's focus, with that
+    // player's sensor.
     void PerceiveFor(Perceive_t p_Function, uintptr_t p_Sensor, uintptr_t p_Entry, bool p_Choose) {
         uintptr_t s_Actor = 0;
         if (t_HeroPass || Role() != 1 || !CheckLevel() || !Memory::Read(p_Entry + 8, s_Actor) || !s_Actor) {
@@ -607,25 +660,14 @@ namespace {
             g_Focus[s_Actor] = s_Focus;
         }
         else {
-            std::lock_guard s_Lock(g_FocusMutex);
-            const auto s_Found = g_Focus.find(s_Actor);
-            s_Focus = s_Found != g_Focus.end() ? s_Found->second : Players::LocalMultiplayerSlot();
+            s_Focus = FocusOf(s_Actor);
         }
 
-        if (s_Focus == Players::LocalMultiplayerSlot() || s_Focus < 0 || !g_Sensors[s_Focus].m_Built) {
+        const bool s_Other = s_Focus >= 0 && s_Focus < 4 && s_Focus != Players::LocalMultiplayerSlot();
+        PerceiveCall s_Call { p_Function, s_Other ? reinterpret_cast<uintptr_t>(g_Sensors[s_Focus].m_Words) : p_Sensor, p_Entry };
+        if (RunAsFocus(s_Actor, s_Focus, &RunPerceive, &s_Call) == Focused::Local) {
             p_Function(p_Sensor, p_Entry);
-            return;
         }
-
-        const uintptr_t s_Knowledge = KnowledgeOf(s_Actor);
-        const uintptr_t s_Relation = s_Knowledge ? HeldRelation(s_Actor, s_Knowledge, s_Focus, g_Sensors[s_Focus].m_Words[0]) : 0;
-        if (!s_Relation) {
-            // Without the NPC's relation to the player it would judge the
-            // local one; skip it this round.
-            return;
-        }
-        PerceiveCall s_Call { p_Function, reinterpret_cast<uintptr_t>(g_Sensors[s_Focus].m_Words), p_Entry, s_Knowledge, s_Relation };
-        Actions::RunAsPlayer(s_Focus, &RunPerceive, &s_Call);
     }
 
     void __fastcall OnPerceive(uintptr_t p_Sensor, uintptr_t p_Actor) {
@@ -634,6 +676,95 @@ namespace {
 
     void __fastcall OnPerceiveAfter(uintptr_t p_Sensor, uintptr_t p_Actor) {
         PerceiveFor(g_PerceiveAfter, p_Sensor, p_Actor, false);
+    }
+
+    // Behaviour. The behaviour service (0x14305D400) keeps a 0xF8-byte slot
+    // per actor (from +8; the ZActor at slot+8). In the AI tick,
+    // 0x14043BC20 (slot, ?) evaluates the actor's compiled behaviour tree
+    // (making behaviours and asking them, vf1, whether they apply) and
+    // 0x14043B3C0 runs each chosen behaviour (slot+0xE0) in a ZFiber whose
+    // entry is 0x14043BBD0 (slot at fiber+0x10), resumed by 0x140E4DC10
+    // (fiber, ?, &time) on the calling thread. Behaviours find "the Hitman"
+    // as perception does, so both run as the NPC's focus player.
+    constexpr uintptr_t c_EvaluateActorRva = 0x43BC20;
+    constexpr uintptr_t c_FiberResumeRva = 0xE4DC10;
+    constexpr uintptr_t c_BehaviorFiberRva = 0x43BBD0;
+
+    using EvaluateActor_t = uintptr_t(__fastcall*)(uintptr_t p_Slot, uint32_t p_A);
+    using FiberResume_t = uintptr_t(__fastcall*)(uintptr_t p_Fiber, uint32_t p_A, int64_t* p_Time);
+    EvaluateActor_t g_EvaluateActor = nullptr;
+    FiberResume_t g_FiberResume = nullptr;
+    std::atomic<int> g_BehaviorRuns { 0 };
+
+    struct EvaluateCall {
+        uintptr_t m_Slot;
+        uint32_t m_A;
+        uintptr_t m_Result;
+    };
+
+    void RunEvaluate(void* p_Call) {
+        auto& s_Call = *static_cast<EvaluateCall*>(p_Call);
+        s_Call.m_Result = g_EvaluateActor(s_Call.m_Slot, s_Call.m_A);
+    }
+
+    struct ResumeCall {
+        uintptr_t m_Fiber;
+        uint32_t m_A;
+        int64_t* m_Time;
+        uintptr_t m_Result;
+    };
+
+    void RunResume(void* p_Call) {
+        auto& s_Call = *static_cast<ResumeCall*>(p_Call);
+        s_Call.m_Result = g_FiberResume(s_Call.m_Fiber, s_Call.m_A, s_Call.m_Time);
+    }
+
+    // The actor whose behaviour this slot holds, or 0 when it should run as is.
+    uintptr_t BehaviorActor(uintptr_t p_Slot) {
+        uintptr_t s_Actor = 0;
+        if (t_HeroPass || t_AsFocus || !p_Slot || Role() != 1 || !Memory::Read(p_Slot + 8, s_Actor) || !CheckLevel()) {
+            return 0;
+        }
+        return s_Actor;
+    }
+
+    uintptr_t __fastcall OnEvaluateActor(uintptr_t p_Slot, uint32_t p_A) {
+        const uintptr_t s_Actor = BehaviorActor(p_Slot);
+        EvaluateCall s_Call { p_Slot, p_A, 0 };
+        if (!s_Actor || RunAsFocus(s_Actor, FocusOf(s_Actor), &RunEvaluate, &s_Call) == Focused::Local) {
+            return g_EvaluateActor(p_Slot, p_A);
+        }
+        // Skipped: the tree is evaluated again on a later frame.
+        return s_Call.m_Result;
+    }
+
+    uintptr_t __fastcall OnFiberResume(uintptr_t p_Fiber, uint32_t p_A, int64_t* p_Time) {
+        uintptr_t s_Entry = 0, s_Slot = 0;
+        if (!Memory::Read(p_Fiber + 8, s_Entry) || s_Entry != Game() + c_BehaviorFiberRva || !Memory::Read(p_Fiber + 0x10, s_Slot)) {
+            return g_FiberResume(p_Fiber, p_A, p_Time);
+        }
+        const uintptr_t s_Actor = BehaviorActor(s_Slot);
+        uintptr_t s_Behavior = 0;
+        int s_Focus = Players::LocalMultiplayerSlot();
+        if (s_Actor && Memory::Read(s_Slot + 0xE0, s_Behavior)) {
+            // A behaviour keeps the player it started with, so what it took
+            // from "the Hitman" at its start stays about the same player.
+            std::lock_guard s_Lock(g_FocusMutex);
+            auto& s_Started = g_BehaviorFocus[s_Actor];
+            if (s_Started.first != s_Behavior) {
+                const auto s_Found = g_Focus.find(s_Actor);
+                s_Started = { s_Behavior, s_Found != g_Focus.end() ? s_Found->second : s_Focus };
+            }
+            s_Focus = s_Started.second;
+        }
+        ResumeCall s_Call { p_Fiber, p_A, p_Time, 0 };
+        // A behaviour whose relation cannot be had still runs, as the local
+        // player: stopping it halfway would leave the NPC stuck.
+        if (!s_Actor || RunAsFocus(s_Actor, s_Focus, &RunResume, &s_Call) != Focused::Ran) {
+            return g_FiberResume(p_Fiber, p_A, p_Time);
+        }
+        ++g_BehaviorRuns;
+        return s_Call.m_Result;
     }
 
     void __fastcall OnCopyToHud(uintptr_t p_Sensor) {
@@ -1018,9 +1149,9 @@ std::string Heroes::Describe() {
     }
     int s_Length = snprintf(s_Text, sizeof(s_Text),
                             "role %d passes %d sent %d received %d copied %d; NPCs focused on 0..3: %d %d %d %d, seeing their focus: %d %d %d %d, "
-                            "relations held %zu;",
+                            "relations held %zu, behaviour runs as another player %d;",
                             Role(), g_Passes, g_Sent, g_ReceivedCount, g_Copied, s_Focus[0], s_Focus[1], s_Focus[2], s_Focus[3], s_Seeing[0],
-                            s_Seeing[1], s_Seeing[2], s_Seeing[3], s_Relations);
+                            s_Seeing[1], s_Seeing[2], s_Seeing[3], s_Relations, g_BehaviorRuns.load());
     {
         std::lock_guard s_Lock(g_FocusMutex);
         for (const auto& [s_Actor, s_Slot] : g_Focus) {
@@ -1058,6 +1189,8 @@ void Heroes::Install() {
              std::tuple { c_PerceiveAfterRva, reinterpret_cast<void*>(&OnPerceiveAfter), reinterpret_cast<void**>(&g_PerceiveAfter) },
              std::tuple { c_CopyToHudRva, reinterpret_cast<void*>(&OnCopyToHud), reinterpret_cast<void**>(&g_CopyToHud) },
              std::tuple { c_CoverStepRva, reinterpret_cast<void*>(&OnCoverStep), reinterpret_cast<void**>(&g_CoverStep) },
+             std::tuple { c_EvaluateActorRva, reinterpret_cast<void*>(&OnEvaluateActor), reinterpret_cast<void**>(&g_EvaluateActor) },
+             std::tuple { c_FiberResumeRva, reinterpret_cast<void*>(&OnFiberResume), reinterpret_cast<void**>(&g_FiberResume) },
              std::tuple { c_RayStepRva, reinterpret_cast<void*>(&OnRayStep), reinterpret_cast<void**>(&g_RayStepOriginal) },
          }) {
         const auto s_Target = reinterpret_cast<void*>(Game() + s_Rva);
