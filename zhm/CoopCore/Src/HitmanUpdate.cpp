@@ -33,6 +33,32 @@ namespace {
     constexpr uintptr_t c_TransformChangedRva = 0xF419F0;
     Update_t g_OriginalTransformChanged = nullptr;
 
+    // HITMAN3.exe 3.290.1: a Hitman's flags (ZHitman5+0xE28) mix movement
+    // bits, which 0x1402EB6C0 (ZHitman5*) derives from its current movement
+    // mode (+0xAA0, type at +0x28; bit 0x10000000: type 4, the mode in slot
+    // 4 of +0xAA8, whose entity at +0xD0 ICharacterMovementState vf65 hands
+    // out only while the bit is set) on every mode change, with state from
+    // elsewhere. ZHeroGameStateReplicator's read (slot 17; its Hitman at
+    // +0x88) overwrites the whole word with the controlling machine's, so a
+    // remote Hitman's movement bits describe its owner's mode, not the one
+    // this machine simulates. The host's copy in mode 4 (which also sets
+    // +0xC39 from the mode's flags) then got an empty entity from vf65 in the
+    // overlap and agility checks and faulted. After each read the movement
+    // bits are derived again from the local mode.
+    constexpr uintptr_t c_HeroStateReadRva = 0xEBD80;
+    constexpr uintptr_t c_MovementFlagsRva = 0x2EB6C0;
+    using Read_t = void(__fastcall*)(uintptr_t p_Replicator, void* p_Stream);
+    Read_t g_OriginalHeroStateRead = nullptr;
+
+    void __fastcall OnHeroStateRead(uintptr_t p_Replicator, void* p_Stream) {
+        g_OriginalHeroStateRead(p_Replicator, p_Stream);
+        const auto s_Game = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+        const uintptr_t s_Hitman = *reinterpret_cast<uintptr_t*>(p_Replicator + 0x88);
+        if (s_Hitman) {
+            reinterpret_cast<void(__fastcall*)(uintptr_t)>(s_Game + c_MovementFlagsRva)(s_Hitman);
+        }
+    }
+
     // Distinct call stacks that changed the traced slot's transform.
     constexpr int c_MaxTraces = 16;
     constexpr int c_TraceFrames = 6;
@@ -204,6 +230,12 @@ void HitmanUpdate::Install() {
         if (MH_CreateHook(s_Target, s_Detour, reinterpret_cast<void**>(s_Original)) != MH_OK || MH_EnableHook(s_Target) != MH_OK) {
             Logger::Warn("[CoopProbe] could not hook a property replica method");
         }
+    }
+
+    const auto s_HeroStateRead = reinterpret_cast<void*>(s_Game + c_HeroStateReadRva);
+    if (MH_CreateHook(s_HeroStateRead, reinterpret_cast<void*>(&OnHeroStateRead), reinterpret_cast<void**>(&g_OriginalHeroStateRead)) != MH_OK ||
+        MH_EnableHook(s_HeroStateRead) != MH_OK) {
+        Logger::Warn("[CoopProbe] could not hook the hero game state read");
     }
 
     if (MH_CreateHook(s_SetTransform, reinterpret_cast<void*>(&OnSetTransform), reinterpret_cast<void**>(&g_OriginalSetTransform)) != MH_OK ||
