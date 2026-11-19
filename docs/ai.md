@@ -94,6 +94,34 @@ it; then:
   request context: attacker, QTE setup) to that player, who applies them to
   their own Hitman. The request context's layout has to be read live.
 
+Second live test 2026-11-19, fixed after:
+
+- host crash after death/restart: the fact pool's free list was corrupted.
+  CoopCore held NPCs' relations to other players across frames and released
+  them at actor deactivation, right before the game freed the same
+  relations. Now a relation is found or made per call, holds one reference
+  for that call only (relation +8, put back without freeing) and no
+  pointer to it is kept.
+- the host's HUD went to "searching" over the client's trespass: the HUD
+  status (`ZHM5IngameMessageBarManager` vf2 → `0x14046FCF0`) picks its state
+  from the active situations (types 0xF, 9, 7) without asking whose they
+  are. A situation group names its hero's knowledge node at +0x18 (the
+  stand-off count `0x14046F560` already compares it with the local hero's);
+  on the host the status now sees only situations about the host or about
+  no player. The same node now decides a situation's owner (members' vote
+  only as a fallback). Its other input, the dynamic enforcer service's list
+  (`ZActorManager+0x10670`, `ZDynamicEnforcerService`), is still one list.
+- a guard that had watched the host ignored the client walking into the
+  restricted area: its attention on the host kept its focus. An NPC's
+  perception state (`ZKnowledge+0x60..+0x88`: attention, its state, build-up
+  and time) is now kept per player and swapped with the focus, so switching
+  carries nothing over; a player the NPC sees trespassing (`AISET_Trespassing`
+  on their node) goes first, and an NPC with attention switches when it sees
+  another player but no longer its own.
+- enforcer marks showing on one guard and later on the next as the client
+  came closer: the disguise sensor checks 10 to 50 NPCs a frame in turn, and
+  the HUD shows enforcer marks by distance; not changed.
+
 All of it runs only while the level runs (the AI tick's own gate: level
 state `*(*0x1430CBCE8)` above 2 and not 5), so dying, restarting and loading
 run the game's code untouched. The references CoopCore holds on NPCs'

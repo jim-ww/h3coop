@@ -18,7 +18,7 @@ Legend: ok, broken, ? (not tested yet).
 | kill by shooting | ok | |
 | "mission points" (watch/listen spots) | probably ok | |
 | holding the rifle | broken | hands or stance look wrong; equip/unequip "mirroring" was both games on one PC reading every key (fixed, `Focus.cpp`) |
-| pick up items | partly | level items ok; after the host picks an item up the client cannot (see replication.md, Items) |
+| pick up items | partly | level items ok; after the host picks an item up the client cannot (see replication.md, Items); the host refuses requests for actions it has off (a living guard's weapon could be taken) |
 | drop items | partly | a client's drop shows on the host and both can pick it up; a host's re-picked item shows no model in its hand on the client |
 | interact (doors, objects) | partly | prompts work; doors open, close and swing the same way on both (host-authoritative, `Doors.cpp`); lock state: host-authoritative since 2026-11-18, not tested live |
 | hide in containers | ok | each player hides and gets out on both screens; the other player's stray get-out prompt is refused |

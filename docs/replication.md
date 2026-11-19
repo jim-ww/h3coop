@@ -168,6 +168,15 @@ template property hero (`TEntityRef<ZHitman5>`: entity +0x18, pointer +0x20),
 the scene's one Hitman. CoopCore swaps in the pin actor's Hitman for both
 pins (`Actions.cpp`), as for the closets.
 
+## Loadout
+
+The co-op contract keeps the sniper maps' character setup (Peacock's sniper
+planning needs it), which hands both players the sniper co-op rifles; the
+inventory replica also made them again as stand-ins. `Loadout.cpp` refuses
+world inventory requests (`0x140DE8430`; refused = the invalid ticket
+`*0x1430CE4D4`, which every caller handles) for the nine `FIREARMS_SC_*`
+rifles in scenes other than the sniper maps.
+
 ## Items
 
 `ZItemReplicator` (host authority) carries an item's inventory flag, slot,
