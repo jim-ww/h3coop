@@ -4,10 +4,51 @@
 
 #include <Windows.h>
 
+#include <cstdio>
 #include <cstring>
+#include <ctime>
+#include <string>
 
 namespace {
     void* g_Handler = nullptr;
+
+    // ZHMModLoader.log starts empty with every game start, so faults are also
+    // appended to mods/coop/crashes.log next to the core, which is kept.
+    FILE* g_File = nullptr;
+
+    template <typename... Args>
+    void Record(spdlog::format_string_t<Args...> p_Format, const Args&... p_Args) {
+        const std::string s_Line = fmt::format(p_Format, p_Args...);
+        Log("{}", s_Line);
+        if (g_File) {
+            fprintf(g_File, "%s\n", s_Line.c_str());
+            fflush(g_File);
+        }
+    }
+
+    void OpenFile() {
+        HMODULE s_Self = nullptr;
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCSTR>(&OpenFile), &s_Self);
+        char s_Path[MAX_PATH] = {};
+        if (!s_Self || !GetModuleFileNameA(s_Self, s_Path, MAX_PATH)) {
+            return;
+        }
+        char* s_Slash = strrchr(s_Path, '\\');
+        if (!s_Slash) {
+            return;
+        }
+        strcpy_s(s_Slash + 1, MAX_PATH - (s_Slash + 1 - s_Path), "crashes.log");
+        if (fopen_s(&g_File, s_Path, "a") == 0 && g_File) {
+            const time_t s_Now = time(nullptr);
+            char s_Time[32] = {};
+            tm s_Local {};
+            localtime_s(&s_Local, &s_Now);
+            strftime(s_Time, sizeof(s_Time), "%Y-%m-%d %H:%M:%S", &s_Local);
+            fprintf(g_File, "== core loaded %s\n", s_Time);
+            fflush(g_File);
+        }
+    }
 
     // Logs one stack frame as module+offset.
     void LogFrame(int p_Index, uintptr_t p_Address) {
@@ -23,7 +64,7 @@ namespace {
         }
 
         const char* s_Base = strrchr(s_Name, '\\');
-        Log("[CoopProbe]   #{} {}+{:#x}", p_Index, s_Base ? s_Base + 1 : s_Name, p_Address - reinterpret_cast<uintptr_t>(s_Module));
+        Record("[CoopProbe]   #{} {}+{:#x}", p_Index, s_Base ? s_Base + 1 : s_Name, p_Address - reinterpret_cast<uintptr_t>(s_Module));
     }
 
     // Logs the call stack from a thread context.
@@ -79,7 +120,7 @@ namespace {
             }
 
             s_SeenCodes[s_SeenCodeCount++] = s_Code;
-            Log("[CoopProbe] exception {:#x}, stack:", s_Code);
+            Record("[CoopProbe] exception {:#x}, stack:", s_Code);
             LogStack(*p_Info->ContextRecord);
             return EXCEPTION_CONTINUE_SEARCH;
         }
@@ -98,7 +139,7 @@ namespace {
         s_Seen[s_SeenCount++] = s_Address;
         const auto* s_Record = p_Info->ExceptionRecord;
         const auto s_Access = s_Record->ExceptionInformation[0];
-        Log("[CoopProbe] access violation {} address {:#x}, stack:",
+        Record("[CoopProbe] access violation {} address {:#x}, stack:",
             s_Access == 1 ? "writing" : s_Access == 8 ? "executing" : "reading", s_Record->ExceptionInformation[1]);
 
         LogStack(*p_Info->ContextRecord);
@@ -108,6 +149,7 @@ namespace {
 }
 
 void CrashLog::Install() {
+    OpenFile();
     g_Handler = AddVectoredExceptionHandler(1, OnException);
 }
 
@@ -115,5 +157,9 @@ void CrashLog::Uninstall() {
     if (g_Handler) {
         RemoveVectoredExceptionHandler(g_Handler);
         g_Handler = nullptr;
+    }
+    if (g_File) {
+        fclose(g_File);
+        g_File = nullptr;
     }
 }
