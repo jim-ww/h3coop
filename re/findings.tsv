@@ -142,3 +142,8 @@
 0x1405ae980	function	ZDisguiseSensor::EnforcerCheck_maybe	(sensor, actor entry): matches the NPC against the hero's outfit keyword set (+0x40, hash +0x4C/+0x50/+0x58) and sets its enforcer facts (AISET 0xA5).
 0x140626ed0	function	ZHeroOutfitModifier::pin_ApplyOutfit_maybe	Input pin 0x58f18a91: drops the hero's (+0x18/+0x20 TEntityRef<ZHitman5>) outfit as a cloth bundle and puts the stored one (+0x28, charset +0x38, variation +0x3C) on with ZHitman5::SetOutfit; sets the hero state's outfit-changed time (+0x4D8).
 0x1406270a0	function	ZHeroOutfitModifier::pin_ReadOutfit_maybe	Input pin 0x26fc050f: stores the hero's current outfit id and variation.
+0x1402eb2e0	function	Hitman_SelectMovement_maybe	Each frame asks the 37 movement modes (vf6 wants to start, vf15 current can be left) and switches.
+0x1400f1190	function	Hitman_SelectVictim	Fills ZHitman5+0xE90 (victim at +0x90/+0x98) from the active render camera.
+0x14066a3a0	function	TakeDown_Start_maybe	ZMovementTakeDown start check; uses the active render camera.
+0x1403fb0d0	function	CloseCombat_PostEvent	(consumer, {ref, ZActor*}*, type): queues an NPC close combat event for a Hitman.
+0x1403477f0	function	LocalPlayer_BuildPrompts	Per-frame prompt list for the local Hitman only (HUD).

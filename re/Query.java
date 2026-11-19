@@ -3,7 +3,8 @@
 //   decompile <addr>...    C of the functions containing each address
 //   xrefs <addr>           references to an address, with their functions
 //   symbols <regex>        symbols (functions, vtables, RTTI) matching a name
-//   field <hex offset>     instructions using [reg+offset], marked when writing
+//   field <offset>... [in <start> <end>]
+//                          instructions using [reg+offset], marked when writing
 //
 // Addresses are virtual addresses (0x140...) or exe+RVA (exe+0x2ed580).
 import ghidra.app.decompiler.DecompInterface;
@@ -153,13 +154,28 @@ public class Query extends GhidraScript {
                 }
             }
             case "field" -> {
-                long offset = Long.decode(args[1]);
-                InstructionIterator instructions = currentProgram.getListing().getInstructions(true);
+                // field <offset>... [in <start> <end>]
+                java.util.Set<Long> offsets = new java.util.HashSet<>();
+                Address start = null, end = null;
+                for (int i = 1; i < args.length; i++) {
+                    if (args[i].equals("in") && i + 2 < args.length) {
+                        start = address(args[i + 1]);
+                        end = address(args[i + 2]);
+                        break;
+                    }
+                    offsets.add(Long.decode(args[i]));
+                }
+                InstructionIterator instructions = start == null
+                    ? currentProgram.getListing().getInstructions(true)
+                    : currentProgram.getListing().getInstructions(start, true);
                 int count = 0;
 
                 while (instructions.hasNext() && count < 2000) {
                     monitor.checkCancelled();
                     Instruction instruction = instructions.next();
+                    if (end != null && instruction.getAddress().compareTo(end) >= 0) {
+                        break;
+                    }
 
                     for (int op = 0; op < instruction.getNumOperands(); op++) {
                         if ((instruction.getOperandType(op) & OperandType.DYNAMIC) == 0) {
@@ -168,7 +184,7 @@ public class Query extends GhidraScript {
 
                         boolean found = false;
                         for (Object part : instruction.getOpObjects(op)) {
-                            if (part instanceof Scalar scalar && scalar.getSignedValue() == offset) {
+                            if (part instanceof Scalar scalar && offsets.contains(scalar.getSignedValue())) {
                                 found = true;
                             }
                         }
@@ -179,7 +195,7 @@ public class Query extends GhidraScript {
 
                         Function function = getFunctionContaining(instruction.getAddress());
                         out.println(instruction.getAddress() + (op == 0 ? " write " : " read  ") + instruction + "    in " +
-                            (function == null ? "?" : function.getName()));
+                            (function == null ? "?" : function.getName(true) + " @ " + function.getEntryPoint()));
                         count++;
                     }
                 }

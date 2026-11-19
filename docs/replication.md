@@ -254,3 +254,44 @@ read every key (fixed since, `Focus.cpp`), so the item tests need redoing.
 The item model and the plan (host owns every item change) are in
 `docs/items.md`; items wait for the multi-hero AI, since pickups and drops
 involve NPCs (illegal items, witnesses).
+
+## Melee (findings 2026-11-19, nothing built yet)
+
+Movement modes: each frame `0x1402EB2E0` asks the 37 modes at `ZHitman5+0xAA8`
+in order whether they want to start (vf6) and whether the current one can be
+left (vf15, `+0x78`); vf5 (`+0x28`, called with the current mode) evaluates
+requests. Every machine runs this for every Hitman from that player's
+replicated input (`IControllableCharacter` vf10, per-player input buffers).
+
+Player-started melee (takedown, snap neck, push, kick, context kills): the
+victim comes from a per-Hitman struct at `ZHitman5+0xE90` (0xE0 bytes; victim
+`{ref +0x90, ZActor* +0x98}`, Hitman at `+0xD8`), filled each update by
+`0x1400F1190`. It and the takedown start (`0x14066A3A0`, from
+`ZMovementTakeDown` vf5) take position and direction from
+`ZCameraManager::GetActiveRenderDestinationEntity` (`0x14119CF10`, then
+`IRenderDestinationEntity::GetSource`, slot 5): this machine's own camera. So
+the host's copy of the client's Hitman picks victims from the host's view.
+Each Hitman's own camera is `TEntityRef<ZHM5MainCamera>` at `ZHitman5+0x13A8`
+(`+0x780` on the camera: controlled here). Planned fix: while a remote
+Hitman's update runs, the camera lookup returns a stand-in whose `GetSource`
+gives that Hitman's camera ref (other slots forwarded to the real one).
+Other callers to check: `ZHM5MovementLocomotion` vf26, `0x1406D2910`,
+`ZHM5MovementHideInCloset` vf10.
+
+NPC-started close combat: the AI posts `(actor {ref, ZActor*}, type)` into the
+Hitman's close combat queue, `0x1403FB0D0 (consumer, actor*, type)`; consumer
+= `*(ZHitman5+0x800)+0x58` (its Hitman at `+0x2D8`), four 0x60-byte slots at
+`+0x30` (actor ref, `+0x38` actor, `+0x44` type, `+0x78` done). `ZHitman5`
+vf34 posts type 0x1A; `ZHM5MovementCloseCombat` vf6 starts when the queue has
+an event. Only the host runs AI, so the client's own Hitman never gets one
+(no prompts). Planned fix: the host forwards accepted events for a remote
+Hitman (actor by entity key) to its owner, who posts them on its Hitman; the
+client's button input then reaches the host's copy, which resolves the fight.
+
+Throws: `ZThrowTargetGeneric` vf23 judges a throw target against the local
+Hitman (inlined GUID loop), so a remote Hitman's throw is checked against the
+wrong one. Distractions (shots, drops, throws) not traced yet.
+
+The local player's prompt pass `0x1403477F0` (prompt builders `0x140470F90`,
+`0x1404718B0`, `0x140472350` melee prompts, `0x140472820`, then
+`0x1402FEC10` asking each mode for prompts) is HUD only and right as is.
