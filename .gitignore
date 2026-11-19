@@ -4,3 +4,4 @@ out/
 .re/
 .re-src/
 *.lock
+mods/h3coop/content/chunk0/*-*-*-*-*.contract.json

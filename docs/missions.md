@@ -51,10 +51,17 @@ How a normal mission becomes a co-op match, and what is still open. Built
   puts that Hitman one metre right of the other Hitman, facing the same way,
   during the first seconds of a level (any entrance works); Hitmen that start
   within 3 m stay put.
-- No co-op contract files: each player's Peacock makes them on demand with
-  the plugin. (The mod shipped all 246 as `.contract.json` until
-  2026-11-19; h3mod hands those to Peacock as its own contracts, and the
-  menu took 6 s more, long enough for the game to report a disconnect.)
+- The co-op contracts as `.contract.json`: h3mod puts them into the game's
+  own contract list (`contracts.ores`), where a joining game looks the
+  lobby's contract up; without them the joiner never left its menu and the
+  host lost the connection. `mods/gen-coop-missions.sh` writes them from
+  Peacock (a second Peacock on a spare port with `H3COOP_EXPORT` set; it also
+  checks that every co-op id resolves); 246 contracts. They carry
+  `"SMF": {"peacock": false}`, so h3mod leaves them out of Peacock's deploy
+  summary: Peacock gets them from the plugin, and as its own contracts they
+  had made the menu 6 s slower, long enough for the game to report a
+  disconnect. Both players need the mod made from the same Peacock version
+  and plugin.
   The plugin's contract lookup hook only resolves co-op ids of contracts
   Peacock lists (map remade at most once a minute; looking up every flipped
   id had made the Hub take 12 s). Freelancer missions are made per run by
