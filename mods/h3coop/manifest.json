@@ -1,0 +1,31 @@
+{
+	"version": "0.2.0",
+	"id": "h3coop",
+	"name": "h3coop: co-op",
+	"authors": [
+		"h3coop"
+	],
+	"frameworkVersion": "2.33.27",
+	"description": "Co-op for HITMAN 3 in any mission: a second Hitman for every scene (a brick that only loads in a co-op contract's multiplayer mode), the co-op contract of every mission (a joining game looks contracts up locally), the co-op Final Test, the Peacock plugin, and the ZHMModSDK mods CoopProbe and CoopCore. Needs h3mod for the SDK mods (sdkMods).",
+	"contentFolders": [
+		"content"
+	],
+	"peacockPlugins": [
+		"peacock/h3coop.plugin.js"
+	],
+	"sdkMods": [
+		"sdk"
+	],
+	"packagedefinition": [
+		{
+			"type": "entity",
+			"partition": "super",
+			"path": "[assembly:/_pro/scenes/missions/thefacility/h3coop_multiplayer_polarbear_005.brick].entitytype"
+		},
+		{
+			"type": "entity",
+			"partition": "super",
+			"path": "[assembly:/_pro/scenes/h3coop/h3coop_second_hitman.brick].entitytype"
+		}
+	]
+}
