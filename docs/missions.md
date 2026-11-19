@@ -1,0 +1,82 @@
+# Co-op in any mission
+
+How a normal mission becomes a co-op match, and what is still open. Built
+2026-11-19, not tested live yet.
+
+## Flow
+
+1. Both players: the `CoopMissions` mod deployed, the h3coop Peacock plugin
+   loaded, CoopProbe/CoopCore installed.
+2. Host: pick any mission in the game's own menus. Its planning page has a
+   **Play co-op** button (after Play), which opens the multiplayer planning
+   page of that mission's co-op contract. "Invite player" there creates the
+   lobby as before.
+3. Joiner: SDK menu, "Co-op: join a lobby", Join. The list shows the host's
+   name and, if the game puts it into the lobby data, the mission (hover a
+   lobby for all of its data).
+4. Each picks a character (47 or Knight), start.
+
+## Co-op contracts (Peacock plugin)
+
+- A co-op contract's id is the original's with the last 12 hex digits XORed
+  with `0xc0c0a7c0c0a7`. The plugin answers Peacock's contract lookups
+  (`getContractManifest`) for such ids by building the co-op contract from the
+  original, so every Peacock running the plugin serves the same contract
+  without keeping state; the joiner's Peacock too.
+- The co-op contract is the original (objectives, location, images, loadout,
+  scoring) plus:
+  - `Metadata.Enginemodes` `singleplayer` and `multiplayer`
+  - `CharacterSetup` multiplayer: the original's single player character (47,
+    `44eba719-...`, the id the scene's own Hitman has by default) and Knight
+    (`a6e8cd0e-...`, the brick's Hitman)
+  - `Data.EngineModesBricks` multiplayer: the original's bricks and
+    `assembly:/_pro/scenes/h3coop/h3coop_second_hitman.brick`
+  - `Metadata.H3CoopOf`: the original's id
+- Which contracts: playable ones (a scene and objectives) of the types
+  mission, flashback, elusive, escalation (levels), arcade, featured,
+  usercreated, tutorial, campaign, bonus, evergreen, placeholder. Sniper
+  contracts keep their own co-op.
+- The planning page (`menusystem/pages/planning/planning_page.json`, served by
+  the plugin) is the game's own with one more button, shown when the planning
+  data has `H3CoopContractId`; the plugin adds that field to Peacock's
+  `/Planning` answers for contracts that have a co-op version. The button
+  links to page `planning_multiplayer` (as the game's own "go to planning"
+  action does when the engine mode is multiplayer).
+
+## The mod (`mods/CoopMissions`)
+
+- `h3coop_second_hitman.brick`: Knight's Hitman and its hero spawn at the
+  scene's origin, nothing else, so one brick serves every scene. CoopCore
+  puts that Hitman one metre right of the other Hitman, facing the same way,
+  during the first seconds of a level (any entrance works); Hitmen that start
+  within 3 m stay put.
+- The co-op contracts as `.contract.json`: a joining game looks contracts up
+  in its own files. `mods/gen-coop-missions.sh` writes them from Peacock (a
+  second Peacock on a spare port with `H3COOP_EXPORT` set; it also checks
+  that every co-op id resolves). 246 contracts, about 1.2 MB. Both players
+  need the mod made from the same Peacock version and plugin. Freelancer
+  missions are made per run by Peacock and are not covered yet.
+
+## Open
+
+- Whether the multiplayer planning page and match start work for non-sniper
+  contract types (the Final Test that worked was a sniper-type contract with
+  the same scene as the first story mission).
+- Per-player loadouts on the multiplayer planning page.
+- Scoring and the end screen. Agreed: the mission result and the rating
+  (silent assassin and its penalties) are shared, challenges and their XP
+  count for whoever completed them, progression goes to each player's own
+  Peacock profile. Needs Peacock to know who did what.
+- The lobby's mission name, if the game's lobby data does not carry it.
+- Freelancer: its missions are Peacock-built per run; the host's campaign
+  would be the run, the joiner joins each mission from it.
+
+## Tools
+
+- `re/rpkgcat` reads game resources by path or hash (h3mod's rpkg reader):
+  `go run ./re/rpkgcat Runtime "[assembly:/...].pc_json"`, `-refs` for a
+  resource's type and references, `-o dir` to save. Menu JSON lives under
+  `[assembly:/_pro/online/default/cloudstorage/resources/menusystem/...]`.
+- Entity templates (TEMP) convert to JSON with h3mod's Linux `ResourceTool`
+  (`ResourceTool HM3 convert TEMP in out.json`); on NixOS run it through the
+  Nix loader with the bundled `tools` directory on the library path.

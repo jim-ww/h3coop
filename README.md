@@ -12,7 +12,13 @@ ship two-player bricks. h3coop gets two players into one session on other maps.
   - co-op presets, and `RegisterToMode` matchmaking (pairs players; the
     matchmaking join itself is not decoded yet, so use invites)
   - the co-op Final Test contract, and a variant without the brick
+  - a co-op version of every contract and a "Play co-op" button on the
+    planning page (`docs/missions.md`)
   - logs multiplayer requests (tag `h3coop`)
+- `mods/CoopMissions`: h3mod/SMF mod for co-op in any mission
+  (`docs/missions.md`): one brick with a second Hitman for every scene, and
+  the co-op contract of every mission (`mods/gen-coop-missions.sh` writes
+  them from Peacock)
 - `mods/CoopFinalTest`: h3mod/SMF mod
   - brick with a second Hitman (Knight's character id) and its spawn, loaded
     only in the contract's multiplayer mode
@@ -48,6 +54,12 @@ Networking stays local: the gbe_fork emulator carries lobbies and P2P over
 LAN/WireGuard (`steam_settings/custom_broadcasts.txt`), Peacock is the server.
 
 ## Playing a test
+
+Any mission (`docs/missions.md`, not tested yet): host picks a mission,
+**Play co-op** on its planning page, "Invite player"; joiner uses the SDK
+menu's "Co-op: join a lobby". Both need `CoopMissions` deployed.
+
+The co-op Final Test:
 
 1. Both players: `CoopFinalTest` deployed, `CoopProbe.dll` in `Retail/mods`
    and `CoopCore.dll` in `Retail/mods/coop`,
@@ -95,8 +107,8 @@ Open:
    `docs/items.md`
 3. The cause of the spawn cover, so the switch is not needed.
 4. Retest the movement crash fix; drop the guards once it holds.
-5. Remove the contract shortcuts (Austria location, sniper rifles and
-   scoring), proper characters and loadouts.
+5. Any mission in co-op (`docs/missions.md`): test, then loadouts per
+   player, scoring and the end screen per player, freelancer.
 6. Automated test start: one command launches both games and the probe
    hosts, joins, picks characters and starts.
 7. More maps.
