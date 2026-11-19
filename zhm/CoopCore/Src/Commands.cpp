@@ -1,5 +1,8 @@
 #include "Commands.h"
 
+#include "Actions.h"
+#include "Heroes.h"
+
 #include "HitmanUpdate.h"
 #include "Items.h"
 #include "Log.h"
@@ -9,11 +12,15 @@
 #include "Types.h"
 #include "Watch.h"
 
+#include <Functions.h>
+#include <Glacier/THashSet.h>
+#include <Glacier/ZGameKeywordManager.h>
 #include <Globals.h>
 
 #include <Windows.h>
 
 #include <cmath>
+#include <map>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -441,6 +448,382 @@ namespace {
             float s_Radius = 5.f;
             s_Words >> s_Slot >> s_Radius;
             Actions(s_Slot, s_Radius, p_Out);
+            return;
+        }
+
+        if (s_Command == "items") {
+            for (const auto& s_Line : Items::Describe()) {
+                p_Out << s_Line << "\n";
+            }
+            return;
+        }
+
+        // g_NetFeatureMask: the enabled ENetworkSystemIDs (see replication.md).
+        // A ZHM5SingleDoor2: state (+0x344), flags ([+0x238]+8), world axes.
+        if (s_Command == "door") {
+            std::string s_Arg;
+            uintptr_t s_Door = 0, s_Flags = 0, s_Result;
+            s_Words >> s_Arg;
+            if (!Address(s_Arg, s_Door, p_Out)) {
+                return;
+            }
+            int32_t s_State = 0;
+            uint8_t s_Bits = 0;
+            float s_Matrix[16] = {};
+            Memory::Read(s_Door + 0x344, s_State);
+            if (Memory::Read(s_Door + 0x238, s_Flags) && s_Flags) {
+                Memory::Read(s_Flags + 8, s_Bits);
+            }
+            Memory::Call(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) + 0xF42170, { s_Door, reinterpret_cast<uintptr_t>(s_Matrix), 0, 0 }, s_Result);
+            char s_Text[200];
+            snprintf(s_Text, sizeof(s_Text), "state %d flags %02x x-axis %.2f %.2f %.2f pos %.2f %.2f %.2f\n", s_State, s_Bits, s_Matrix[0], s_Matrix[1],
+                     s_Matrix[2], s_Matrix[12], s_Matrix[13], s_Matrix[14]);
+            p_Out << s_Text;
+            return;
+        }
+
+        // The door manager's list (DAT_1429A0258: TArray at +8): each entry,
+        // its class, and for doors the state, flags and position.
+        // The AI's situations (ZSituationManager list DAT_143154B30, count
+        // DAT_143154E10): type (+0x28, ESituationType), hero condition set
+        // (+0x18), hero entity (+0x20), done flag (+0x1448).
+        // A Hitman's location set (its interface 0x144628D00, vf 0x130), as the
+        // disguise sensor's area pass reads it.
+        // Hero references (ZHeroReferenceSpatial): each registers a delegate
+        // in DAT_14315E7C8 (TArray of 0x20-byte entries, context at +0x18)
+        // and keeps its Hitman at +0xA0 (entity) / +0xA8 (ZHitman5).
+        // The volume trigger manager (DAT_142FEBE80): listeners (+0x230, 0x10
+        // entries: {?, listener}), their state (+0x218, 0x50 entries: inside
+        // now +0x14, before +0x15), and the Hitmen each listener tracks (its
+        // entity lists at +0x28, +0x40, +0x58: 0x10 entries, ZEntityRef first).
+        // A Hitman's keywords as ZGameKeywordManager holds them.
+        // The disguise sensor's hero keyword set (ZActorManager+0x10738,
+        // THashSet<int32> at +0x40: buckets +0x50 (count +0x4C), nodes +0x58
+        // {next, keyword}).
+        // The disguise sensor's zones (list at +0x20: nodes {next, ?, ?, zone};
+        // ends at the list head +0x20 itself) and each zone's rules (TArray at
+        // +0x90 of {?, rule}) with their flag +0x68.
+        if (s_Command == "zones") {
+            const auto s_Game = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+            uintptr_t s_Sensor = 0, s_Node = 0;
+            Memory::Read(s_Game + 0x30DF5D8, s_Sensor);
+            Memory::Read(s_Sensor + 0x20, s_Node);
+            for (int s_Guard = 0; s_Node && s_Node + 0x10 != s_Sensor + 0x30 && s_Guard < 64; ++s_Guard) {
+                uintptr_t s_Zone = 0, s_Begin = 0, s_End = 0, s_Flags = 0;
+                uint8_t s_ZoneFlag = 0;
+                Memory::Read(s_Node + 0x18, s_Zone);
+                Memory::Read(s_Zone + 0x68, s_ZoneFlag);
+                Memory::Read(s_Zone + 0x90, s_Begin);
+                Memory::Read(s_Zone + 0x98, s_End);
+                Memory::Read(s_Zone + 0xA0, s_Flags);
+                if (s_Flags >> 62 & 1) {
+                    s_Begin = s_Zone + 0x90;
+                    s_End = s_Begin + (s_Flags & 0xFF) * 0x10;
+                }
+                char s_Text[160];
+                snprintf(s_Text, sizeof(s_Text), "zone %llx %s flag %d rules:", static_cast<unsigned long long>(s_Zone), Memory::ClassName(s_Zone).c_str(),
+                         s_ZoneFlag);
+                p_Out << s_Text;
+                for (uintptr_t s_Entry = s_Begin; s_Entry < s_End && s_End - s_Begin < 0x10 * 64; s_Entry += 0x10) {
+                    uintptr_t s_Rule = 0;
+                    uint8_t s_Flag = 0;
+                    Memory::Read(s_Entry + 8, s_Rule);
+                    Memory::Read(s_Rule + 0x68, s_Flag);
+                    snprintf(s_Text, sizeof(s_Text), " %llx:%d", static_cast<unsigned long long>(s_Rule), s_Flag);
+                    p_Out << s_Text;
+                }
+                p_Out << "\n";
+                Memory::Read(s_Node, s_Node);
+            }
+            return;
+        }
+
+        if (s_Command == "herokeywords") {
+            const auto s_Game = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+            uintptr_t s_Sensor = 0, s_Buckets = 0, s_Nodes = 0;
+            uint32_t s_Count = 0;
+            Memory::Read(s_Game + 0x30DF5D8, s_Sensor);
+            Memory::Read(s_Sensor + 0x4C, s_Count);
+            Memory::Read(s_Sensor + 0x50, s_Buckets);
+            Memory::Read(s_Sensor + 0x58, s_Nodes);
+            for (uint32_t i = 0; i < s_Count && i < 1024; ++i) {
+                uint32_t s_Node = 0xFFFFFFFF;
+                Memory::Read(s_Buckets + i * 4, s_Node);
+                for (int s_Guard = 0; s_Node != 0xFFFFFFFF && s_Guard < 64; ++s_Guard) {
+                    int32_t s_Keyword = 0;
+                    Memory::Read(s_Nodes + s_Node * 8 + 4, s_Keyword);
+                    ZString s_Name;
+                    Functions::ZGameKeywordManager_GetKeywordString->Call(Globals::GameKeywordManager, s_Name, s_Keyword);
+                    p_Out << s_Keyword << " " << std::string(s_Name.c_str(), s_Name.size()) << "\n";
+                    Memory::Read(s_Nodes + s_Node * 8, s_Node);
+                }
+            }
+            return;
+        }
+
+        // The visibility registry (DAT_1430CBC80: lists at +0x38 and +0x40,
+        // TArrays of 0x18-byte groups; each group's perceptible entries are a
+        // range [+0x10, +0x14) into the list's +0x18 array of 0x10-byte
+        // entries, perceptible id at +0xC) and each Hitman's perceptible id
+        // (its interface 0x144628D48, vf 0x28).
+        if (s_Command == "perceptibles") {
+            const auto s_Game = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+            for (int i = 0; i < 2; ++i) {
+                const auto s_Entity = reinterpret_cast<uintptr_t>(Players::EntityRef(i));
+                uintptr_t s_Interface = 0, s_Vtable = 0, s_Get = 0, s_Id = 0;
+                if (s_Entity && Memory::Call(s_Game + 0xF12DD0, { s_Entity, s_Game + 0x4628D48, 0, 0 }, s_Interface) && s_Interface &&
+                    Memory::Read(s_Interface, s_Vtable) && Memory::Read(s_Vtable + 0x28, s_Get) && Memory::Call(s_Get, { s_Interface, 0, 0, 0 }, s_Id)) {
+                    p_Out << "player " << i << " perceptible " << static_cast<int32_t>(s_Id) << "\n";
+                }
+            }
+            uintptr_t s_Registry = 0;
+            Memory::Read(s_Game + 0x30CBC80, s_Registry);
+            for (uint32_t s_ListField : { 0x38u, 0x40u }) {
+                uintptr_t s_List = 0, s_Entries = 0, s_EntriesEnd = 0;
+                Memory::Read(s_Registry + s_ListField, s_List);
+                Memory::Read(s_List + 0x18, s_Entries);
+                Memory::Read(s_List + 0x20, s_EntriesEnd);
+                std::map<int32_t, int> s_Ids;
+                for (uintptr_t s_Entry = s_Entries; s_Entry < s_EntriesEnd && s_EntriesEnd - s_Entries < 0x10 * 100000; s_Entry += 0x10) {
+                    int32_t s_Id = 0;
+                    Memory::Read(s_Entry + 0xC, s_Id);
+                    ++s_Ids[s_Id];
+                }
+                p_Out << "list +" << std::hex << s_ListField << std::dec << ": " << (s_EntriesEnd - s_Entries) / 0x10 << " entries, ids:";
+                for (const auto& [s_Id, s_Count] : s_Ids) {
+                    p_Out << " " << s_Id << "x" << s_Count;
+                }
+                p_Out << "\n";
+            }
+            return;
+        }
+
+        if (s_Command == "keywords") {
+            int s_Slot = -1;
+            s_Words >> s_Slot;
+            auto* s_Ref = static_cast<ZEntityType**>(Players::EntityRef(s_Slot));
+            if (!s_Ref || !Globals::GameKeywordManager) {
+                p_Out << "error\n";
+                return;
+            }
+            THashSet<int32_t, TDefaultHashSetPolicy<int32_t>> s_Set;
+            Functions::ZGameKeywordManager_GetKeywords->Call(Globals::GameKeywordManager, ZEntityRef(s_Ref), s_Set);
+            for (auto it = s_Set.begin(); it != s_Set.end(); ++it) {
+                ZString s_Name;
+                Functions::ZGameKeywordManager_GetKeywordString->Call(Globals::GameKeywordManager, s_Name, *it);
+                p_Out << *it << " " << std::string(s_Name.c_str(), s_Name.size()) << "\n";
+            }
+            return;
+        }
+
+        if (s_Command == "volumes") {
+            const auto s_Game = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+            const uintptr_t s_Manager = s_Game + 0x2FEBE80;
+            auto s_Array = [](uintptr_t p_Field, size_t p_Size, uintptr_t& p_Begin, uintptr_t& p_End) {
+                uintptr_t s_Flags = 0;
+                Memory::Read(p_Field, p_Begin);
+                Memory::Read(p_Field + 8, p_End);
+                Memory::Read(p_Field + 0x10, s_Flags);
+                if (s_Flags >> 62 & 1) {
+                    p_Begin = p_Field;
+                    p_End = p_Field + (s_Flags & 0xFF) * p_Size;
+                }
+            };
+            uintptr_t s_States = 0, s_StatesEnd = 0, s_Listeners = 0, s_ListenersEnd = 0;
+            s_Array(s_Manager + 0x218, 0x50, s_States, s_StatesEnd);
+            s_Array(s_Manager + 0x230, 0x10, s_Listeners, s_ListenersEnd);
+            const size_t s_Count = (s_ListenersEnd - s_Listeners) / 0x10;
+            p_Out << s_Count << " listeners, " << (s_StatesEnd - s_States) / 0x50 << " states\n";
+            for (size_t i = 0; i < s_Count && i < 256; ++i) {
+                uintptr_t s_Listener = 0;
+                uint8_t s_Inside[2] = {};
+                Memory::Read(s_Listeners + i * 0x10 + 8, s_Listener);
+                Memory::Read(s_States + i * 0x50 + 0x14, s_Inside);
+                std::string s_Tracks;
+                for (uint32_t s_List : { 0x28u, 0x40u, 0x58u }) {
+                    uintptr_t s_Begin = 0, s_End = 0;
+                    s_Array(s_Listener + s_List, 0x10, s_Begin, s_End);
+                    for (uintptr_t s_Item = s_Begin; s_Item < s_End && s_End - s_Begin < 0x10 * 64; s_Item += 0x10) {
+                        uintptr_t s_Ref = 0;
+                        Memory::Read(s_Item, s_Ref);
+                        const int s_Slot = s_Ref ? Players::SlotOfEntityRef(reinterpret_cast<void*>(s_Ref)) : -1;
+                        s_Tracks += s_Slot >= 0 ? " player" + std::to_string(s_Slot) : " other";
+                    }
+                }
+                uint8_t s_Categories[8] = {};
+                Memory::Read(s_Listener + 0x80, s_Categories);
+                char s_Text[200];
+                snprintf(s_Text, sizeof(s_Text), "%llx %s inside %d/%d categories %02x%02x%02x%02x%02x%02x%02x%02x tracks:", static_cast<unsigned long long>(s_Listener),
+                         Memory::ClassName(s_Listener).c_str(), s_Inside[0], s_Inside[1], s_Categories[0], s_Categories[1], s_Categories[2],
+                         s_Categories[3], s_Categories[4], s_Categories[5], s_Categories[6], s_Categories[7]);
+                p_Out << s_Text << s_Tracks << "\n";
+            }
+            return;
+        }
+
+        if (s_Command == "herorefs") {
+            const auto s_Game = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+            uintptr_t s_Begin = 0, s_End = 0, s_Flags = 0;
+            Memory::Read(s_Game + 0x315E7C8, s_Begin);
+            Memory::Read(s_Game + 0x315E7D0, s_End);
+            Memory::Read(s_Game + 0x315E7D8, s_Flags);
+            if (s_Flags >> 62 & 1) {
+                s_Begin = s_Game + 0x315E7C8;
+                s_End = s_Begin + (s_Flags & 0xFF) * 0x20;
+            }
+            for (uintptr_t s_Entry = s_Begin; s_Entry < s_End && s_End - s_Begin < 0x20 * 1024; s_Entry += 0x20) {
+                uintptr_t s_Reference = 0, s_Entity = 0, s_Hitman = 0;
+                Memory::Read(s_Entry + 0x18, s_Reference);
+                Memory::Read(s_Reference + 0xA0, s_Entity);
+                Memory::Read(s_Reference + 0xA8, s_Hitman);
+                char s_Text[200];
+                snprintf(s_Text, sizeof(s_Text), "%llx %s hero %llx (player %d)\n", static_cast<unsigned long long>(s_Reference),
+                         Memory::ClassName(s_Reference).c_str(), static_cast<unsigned long long>(s_Entity),
+                         s_Entity ? Players::SlotOfEntityRef(reinterpret_cast<void*>(s_Entity)) : -1);
+                p_Out << s_Text;
+            }
+            return;
+        }
+
+        if (s_Command == "areas") {
+            int s_Slot = -1;
+            s_Words >> s_Slot;
+            const auto s_Game = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+            const auto s_Entity = reinterpret_cast<uintptr_t>(Players::EntityRef(s_Slot));
+            uintptr_t s_Interface = 0, s_Vtable = 0, s_Function = 0, s_Result;
+            uint8_t s_Set[0x40] = {};
+            if (!s_Entity || !Memory::Call(s_Game + 0xF12DD0, { s_Entity, s_Game + 0x4628D00, 0, 0 }, s_Interface) || !s_Interface ||
+                !Memory::Read(s_Interface, s_Vtable) || !Memory::Read(s_Vtable + 0x130, s_Function) ||
+                !Memory::Call(s_Function, { s_Interface, reinterpret_cast<uintptr_t>(s_Set), 0, 0 }, s_Result)) {
+                p_Out << "error\n";
+                return;
+            }
+            for (size_t i = 0; i < sizeof(s_Set); ++i) {
+                char s_Hex[4];
+                snprintf(s_Hex, sizeof(s_Hex), "%02x", s_Set[i]);
+                p_Out << s_Hex << ((i % 16 == 15) ? "\n" : " ");
+            }
+            return;
+        }
+
+        if (s_Command == "situations") {
+            const auto s_Game = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+            uint32_t s_Count = 0;
+            Memory::Read(s_Game + 0x3154E10, s_Count);
+            for (uint32_t i = 0; i < s_Count && i < 128; ++i) {
+                uintptr_t s_Situation = 0, s_Set = 0, s_Hero = 0;
+                int32_t s_Type = 0;
+                uint8_t s_Done = 0;
+                Memory::Read(s_Game + 0x3154B30 + i * 8, s_Situation);
+                Memory::Read(s_Situation + 0x28, s_Type);
+                Memory::Read(s_Situation + 0x18, s_Set);
+                Memory::Read(s_Situation + 0x20, s_Hero);
+                Memory::Read(s_Situation + 0x1448, s_Done);
+                char s_Text[160];
+                snprintf(s_Text, sizeof(s_Text), "%llx type %d set %llx hero %llx done %d %s\n", static_cast<unsigned long long>(s_Situation), s_Type,
+                         static_cast<unsigned long long>(s_Set), static_cast<unsigned long long>(s_Hero), s_Done, Memory::ClassName(s_Situation).c_str());
+                p_Out << s_Text;
+            }
+            return;
+        }
+
+        if (s_Command == "nearactors") {
+            int s_Slot = 1;
+            s_Words >> s_Slot;
+            p_Out << Heroes::Actors(s_Slot) << "\n";
+            return;
+        }
+
+        if (s_Command == "nearnpc") {
+            int s_Slot = 1;
+            s_Words >> s_Slot;
+            p_Out << Heroes::NearestNpc(s_Slot) << "\n";
+            return;
+        }
+
+        if (s_Command == "heroes") {
+            std::string s_Part, s_Switch;
+            s_Words >> s_Part >> s_Switch;
+            if (!s_Part.empty() && !Heroes::Switch(s_Part, s_Switch != "off")) {
+                p_Out << "parts: perception cover behaviour situations disguise hitman\n";
+                return;
+            }
+            p_Out << Heroes::Describe() << "\n";
+            return;
+        }
+
+        if (s_Command == "guidcallers") {
+            std::string s_Switch;
+            s_Words >> s_Switch;
+            if (s_Switch == "on" || s_Switch == "off") {
+                Actions::CountGuidCallers(s_Switch == "on");
+                p_Out << "counting " << s_Switch << "\n";
+                return;
+            }
+            const auto s_Game = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+            for (const auto& [s_Address, s_Count] : Actions::GuidCallers()) {
+                p_Out << "exe+" << std::hex << s_Address - s_Game << std::dec << " x" << s_Count << "\n";
+            }
+            return;
+        }
+
+        if (s_Command == "doors") {
+            uintptr_t s_Manager = 0, s_Begin = 0, s_End = 0;
+            Memory::Read(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) + 0x29A0258, s_Manager);
+            if (!s_Manager || !Memory::Read(s_Manager + 8, s_Begin) || !Memory::Read(s_Manager + 0x10, s_End)) {
+                p_Out << "no door manager\n";
+                return;
+            }
+            for (uintptr_t s_Entry = s_Begin; s_Entry < s_End && s_End - s_Begin < 8 * 4096; s_Entry += 8) {
+                uintptr_t s_Door = 0, s_Flags = 0;
+                int32_t s_State = 0;
+                uint8_t s_Bits = 0;
+                float s_Trans[3] = {};
+                Memory::Read(s_Entry, s_Door);
+                Memory::Read(s_Door + 0x344, s_State);
+                if (Memory::Read(s_Door + 0x238, s_Flags) && s_Flags) {
+                    Memory::Read(s_Flags + 8, s_Bits);
+                }
+                Memory::Read(s_Door + 0x20 + 36, s_Trans);
+                char s_Text[200];
+                snprintf(s_Text, sizeof(s_Text), "%llx %s state %d flags %02x pos %.1f %.1f %.1f\n", static_cast<unsigned long long>(s_Door),
+                         Memory::ClassName(s_Door).c_str(), s_State, s_Bits, s_Trans[0], s_Trans[1], s_Trans[2]);
+                p_Out << s_Text;
+            }
+            return;
+        }
+
+        if (s_Command == "netsystems") {
+            auto* s_Mask = reinterpret_cast<uint64_t*>(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) + 0x3195250);
+            std::string s_Switch;
+            int s_Id = -1;
+            s_Words >> s_Switch >> s_Id;
+            if ((s_Switch == "on" || s_Switch == "off") && s_Id >= 0 && s_Id < 128) {
+                const uint64_t s_Bit = 1ull << (s_Id % 64);
+                s_Mask[s_Id / 64] = s_Switch == "on" ? s_Mask[s_Id / 64] | s_Bit : s_Mask[s_Id / 64] & ~s_Bit;
+            }
+            for (int i = 0; i < 128; ++i) {
+                if (s_Mask[i / 64] >> (i % 64) & 1) {
+                    p_Out << i << " ";
+                }
+            }
+            p_Out << "\n";
+            return;
+        }
+
+        if (s_Command == "detach") {
+            int s_Slot = -1;
+            std::string s_Key;
+            s_Words >> s_Slot >> s_Key;
+            p_Out << (Items::Detach(s_Slot, strtoull(s_Key.c_str(), nullptr, 16)) ? "detached\n" : "no such item\n");
+            return;
+        }
+
+        if (s_Command == "drop") {
+            int s_Slot = -1;
+            std::string s_Key;
+            s_Words >> s_Slot >> s_Key;
+            p_Out << (Items::Drop(s_Slot, strtoull(s_Key.c_str(), nullptr, 16)) ? "dropped\n" : "no such item\n");
             return;
         }
 

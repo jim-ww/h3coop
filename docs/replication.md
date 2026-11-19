@@ -243,13 +243,11 @@ object +0x8 and its IItem +0x20 (`ZHM5ItemWeapon`).
   inventory (`0x140e1d050` from the replica's vf17) and the hand-only
   inventory update finds it there, so nothing equips it
 
-### Work in progress (uncommitted in `Items.cpp`)
+### Work in progress (`Items.cpp`, committed 2026-11-19, not tested live)
 
-Still uncommitted (jj working copy): `Items.cpp`/`Items.h` (item registry,
-replay by key, destroy sync, client-side detach after drops, the `items`,
-`drop`, `detach` debug commands) and `Commands.cpp` (all newer debug
-commands; it includes `Items.h`, so it is committed together with the item
-work). Several earlier item tests were misread because both games on one PC
+`Items.cpp`/`Items.h`: item registry, replay by key, destroy sync,
+client-side detach after drops, the `items`, `drop`, `detach` debug commands;
+`Commands.cpp` has the newer debug commands. Several earlier item tests were misread because both games on one PC
 read every key (fixed since, `Focus.cpp`), so the item tests need redoing.
 The item model and the plan (host owns every item change) are in
 `docs/items.md`; items wait for the multi-hero AI, since pickups and drops
