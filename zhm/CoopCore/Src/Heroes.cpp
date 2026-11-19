@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <climits>
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
@@ -176,7 +177,20 @@ namespace {
         g_ReceivedConditions.clear();
     }
 
-    // False while there is no level; forgets the last one when it changed.
+    // The AI tick (0x14016D2F0) only runs while the game's level state
+    // (*(*0x1430CBCE8)) is above 2 and not 5; dying, restarting and loading
+    // are outside that.
+    constexpr uintptr_t c_LevelStateRva = 0x30CBCE8;
+
+    bool LevelRunning() {
+        uintptr_t s_State = 0;
+        uint32_t s_Value = 0;
+        return Memory::Read(Game() + c_LevelStateRva, s_State) && s_State && Memory::Read(s_State, s_Value) && s_Value > 2 &&
+               s_Value != 5;
+    }
+
+    // False while there is no running level; forgets the last one when it
+    // changed.
     bool CheckLevel() {
         uintptr_t s_Level[3] = {};
         if (Memory::Read(Game() + c_HitmanSensorFieldRva, s_Level[0]) && s_Level[0]) {
@@ -186,7 +200,7 @@ namespace {
             ForgetLevel();
             memcpy(g_Level, s_Level, sizeof(s_Level));
         }
-        return s_Level[0] && s_Level[1] && s_Level[2];
+        return s_Level[0] && s_Level[1] && s_Level[2] && LevelRunning();
     }
 
     uintptr_t SensorOf(int p_Slot) {
@@ -879,7 +893,7 @@ namespace {
         if (s_Original == g_SituationUpdates.end()) {
             return; // cannot happen: only patched vtables lead here
         }
-        const int s_Owner = t_AsFocus || !g_PerPlayerSituations || Role() != 1 ? -1 : SituationOwner(p_Situation);
+        const int s_Owner = t_AsFocus || !g_PerPlayerSituations || Role() != 1 || !CheckLevel() ? -1 : SituationOwner(p_Situation);
         if (s_Owner < 0 || s_Owner >= 4 || s_Owner == Players::LocalMultiplayerSlot() || !g_Sensors[s_Owner].m_Built) {
             s_Original->second(p_Situation, p_Context);
             return;
@@ -1085,6 +1099,37 @@ namespace {
             LoadDisguise(-1);
             g_DisguiseBatch = false;
         }
+    }
+
+    // Actor deactivation (0x14016A8C0, (actor manager, actor index); the
+    // actor at manager+0x10+index*0x10), from ZActor::vf7 and when a level
+    // ends: the references held on the actor's relations to other players
+    // go back through the game's release (0x1400DAB80, frees at zero) while
+    // the actor's knowledge still exists.
+    constexpr uintptr_t c_DeactivateActorRva = 0x16A8C0;
+    constexpr uintptr_t c_ReleaseRelationRva = 0xDAB80;
+    using DeactivateActor_t = void(__fastcall*)(uintptr_t p_Manager, int32_t p_Index);
+    DeactivateActor_t g_DeactivateActor = nullptr;
+
+    void __fastcall OnDeactivateActor(uintptr_t p_Manager, int32_t p_Index) {
+        uintptr_t s_Actor = 0;
+        if (p_Index >= 0 && Memory::Read(p_Manager + 0x10 + static_cast<uintptr_t>(p_Index) * 0x10, s_Actor) && s_Actor) {
+            std::vector<uintptr_t> s_Release;
+            {
+                std::lock_guard s_Lock(g_FocusMutex);
+                for (auto s_It = g_Relations.lower_bound({ s_Actor, INT_MIN }); s_It != g_Relations.end() && s_It->first.first == s_Actor;) {
+                    s_Release.push_back(s_It->second);
+                    s_It = g_Relations.erase(s_It);
+                }
+                g_Focus.erase(s_Actor);
+                g_BehaviorFocus.erase(s_Actor);
+            }
+            for (uintptr_t s_Relation : s_Release) {
+                uintptr_t s_Holder = s_Relation, s_Result;
+                Memory::Call(Game() + c_ReleaseRelationRva, { reinterpret_cast<uintptr_t>(&s_Holder), 0, 0, 0 }, s_Result);
+            }
+        }
+        g_DeactivateActor(p_Manager, p_Index);
     }
 
     void __fastcall OnCopyToHud(uintptr_t p_Sensor) {
@@ -1585,6 +1630,7 @@ void Heroes::Install() {
              std::tuple { c_EvaluateActorRva, reinterpret_cast<void*>(&OnEvaluateActor), reinterpret_cast<void**>(&g_EvaluateActor) },
              std::tuple { c_SituationManagerUpdateRva, reinterpret_cast<void*>(&OnSituationManagerUpdate), reinterpret_cast<void**>(&g_SituationManagerUpdate) },
              std::tuple { c_DisguiseUpdateRva, reinterpret_cast<void*>(&OnDisguiseUpdate), reinterpret_cast<void**>(&g_DisguiseUpdate) },
+             std::tuple { c_DeactivateActorRva, reinterpret_cast<void*>(&OnDeactivateActor), reinterpret_cast<void**>(&g_DeactivateActor) },
              std::tuple { c_EnforcerCheckRva, reinterpret_cast<void*>(&OnEnforcerCheck), reinterpret_cast<void**>(&g_EnforcerCheck) },
              std::tuple { c_DisguiseAreaPassRva, reinterpret_cast<void*>(&OnAreaPass), reinterpret_cast<void**>(&g_AreaPass) },
              std::tuple { c_FiberResumeRva, reinterpret_cast<void*>(&OnFiberResume), reinterpret_cast<void**>(&g_FiberResume) },
