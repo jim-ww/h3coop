@@ -16,6 +16,7 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <climits>
@@ -134,10 +135,14 @@ namespace {
 
     std::mutex g_FocusMutex;
     std::map<uintptr_t, int> g_Focus; // actor, player slot (see ChooseFocus)
-    // NPCs' relations to other players that we hold a reference to (as
-    // ZKnowledge+0x48 does for the local one; see PerceiveFor): actor and
-    // player slot, relation.
-    std::map<std::pair<uintptr_t, int>, uintptr_t> g_Relations;
+    // An NPC's perception state about its focus player (ZKnowledge+0x60 to
+    // +0x88: attention +0x64, last attention +0x68, state +0x6C, build-up
+    // +0x74/+0x78, its time +0x80) is kept per player and swapped in with the
+    // focus, so attention on one player never carries over to another.
+    constexpr uint32_t c_AttentionBegin = 0x60, c_AttentionEnd = 0x88;
+    using AttentionBlock = std::array<uint8_t, c_AttentionEnd - c_AttentionBegin>;
+    std::map<std::pair<uintptr_t, int>, AttentionBlock> g_Attention; // actor and player slot
+    std::map<uintptr_t, AttentionBlock> g_CalmAttention; // the actor's block when it last had no attention
     // Actors' running behaviour objects and the player each started with.
     std::map<uintptr_t, std::pair<uintptr_t, int>> g_BehaviorFocus;
     int g_Passes = 0, g_Sent = 0, g_ReceivedCount = 0, g_Copied = 0;
@@ -166,10 +171,10 @@ namespace {
             s_Sensor = Sensor {};
         }
         {
-            // The level's relations go with it: drop ours without releasing.
             std::lock_guard s_Lock(g_FocusMutex);
             g_Focus.clear();
-            g_Relations.clear();
+            g_Attention.clear();
+            g_CalmAttention.clear();
             g_BehaviorFocus.clear();
         }
         std::lock_guard s_Lock(g_Mutex);
@@ -193,7 +198,10 @@ namespace {
     // changed.
     bool CheckLevel() {
         uintptr_t s_Level[3] = {};
-        if (Memory::Read(Game() + c_HitmanSensorFieldRva, s_Level[0]) && s_Level[0]) {
+        // A level that stops running (death, restart, loading) may come back
+        // with its objects at the same addresses but freed and remade: forget
+        // everything as soon as it stops.
+        if (LevelRunning() && Memory::Read(Game() + c_HitmanSensorFieldRva, s_Level[0]) && s_Level[0]) {
             Memory::Read(s_Level[0], s_Level + 1, sizeof(uintptr_t) * 2);
         }
         if (memcmp(s_Level, g_Level, sizeof(s_Level)) != 0) {
@@ -480,9 +488,10 @@ namespace {
         return s_Relation;
     }
 
-    // The NPC's relation to a player's node, made if missing, with one
-    // reference held by us.
-    uintptr_t HeldRelation(uintptr_t p_Actor, uintptr_t p_Knowledge, int p_Slot, uintptr_t p_Node) {
+    // The NPC's relation to a player's node, made if missing. Callers hold
+    // it only for one call (see RunSwapped): relations live and die by the
+    // game's own rules, and no pointer to one is kept between calls.
+    uintptr_t RelationTo(uintptr_t p_Knowledge, uintptr_t p_Node) {
         if (!p_Node) {
             return 0;
         }
@@ -490,18 +499,8 @@ namespace {
         InterlockedIncrement(reinterpret_cast<volatile LONG*>(p_Node + 0x1F0));
         uintptr_t s_Node = p_Node, s_Relation = 0, s_Result;
         if (!Memory::Call(Game() + c_RelationRva,
-                          { p_Knowledge, reinterpret_cast<uintptr_t>(&s_Relation), reinterpret_cast<uintptr_t>(&s_Node), 0 }, s_Result) ||
-            !s_Relation) {
+                          { p_Knowledge, reinterpret_cast<uintptr_t>(&s_Relation), reinterpret_cast<uintptr_t>(&s_Node), 0 }, s_Result)) {
             return 0;
-        }
-        std::lock_guard s_Lock(g_FocusMutex);
-        uintptr_t& s_Held = g_Relations[{ p_Actor, p_Slot }];
-        if (s_Held != s_Relation) {
-            int32_t s_References = 0;
-            Memory::Read(s_Relation + 8, s_References);
-            ++s_References;
-            Memory::Write(s_Relation + 8, &s_References, sizeof(s_References));
-            s_Held = s_Relation;
         }
         return s_Relation;
     }
@@ -583,10 +582,30 @@ namespace {
         return false;
     }
 
-    // The focus: kept while the NPC has attention (it is about the focus) or
-    // is engaged (above); otherwise the player it sees, else the one it has
-    // the newest active fact about (heard shooting, ...), else the nearest;
-    // ties go to the nearest.
+    // A player's own knowledge node (the local one's is the actor manager's
+    // hitman sensor's).
+    uintptr_t NodeOf(int p_Slot) {
+        if (p_Slot == Players::LocalMultiplayerSlot()) {
+            uintptr_t s_Sensor = 0, s_Node = 0;
+            return Memory::Read(Game() + c_HitmanSensorFieldRva, s_Sensor) && s_Sensor && Memory::Read(s_Sensor, s_Node) ? s_Node : 0;
+        }
+        return p_Slot >= 0 && p_Slot < 4 && g_Sensors[p_Slot].m_Built ? g_Sensors[p_Slot].m_Words[0] : 0;
+    }
+
+    // Whether a player is trespassing (AISET_Trespassing on their node).
+    bool Trespassing(int p_Slot) {
+        const uintptr_t s_Node = NodeOf(p_Slot);
+        uintptr_t s_Has = 0;
+        return s_Node && Memory::Call(Game() + c_ConditionHasRva, { s_Node, 0x14, 0, 0 }, s_Has) && (s_Has & 0xFF);
+    }
+
+    // The focus: an engaged NPC (above) keeps its player. A player the NPC
+    // sees trespassing goes before others. Otherwise an NPC with attention
+    // keeps its player while it sees them, or while it sees nobody else. Without attention: the player it
+    // sees, else the one it has the newest active fact about (heard
+    // shooting, ...), else the nearest; ties go to the nearest. Attention is
+    // per player (SwitchAttention), so a switch starts from what the NPC
+    // knew about the new player.
     int ChooseFocus(uintptr_t p_Actor) {
         const int s_Local = Players::LocalMultiplayerSlot();
         int s_Current = s_Local;
@@ -596,9 +615,6 @@ namespace {
             if (s_Found != g_Focus.end()) {
                 s_Current = s_Found->second;
             }
-        }
-        if (Attention(p_Actor) > 0.f && Players::Hitman(s_Current)) {
-            return s_Current;
         }
         // An NPC engaged with its player (arrest, combat, stand-off, ...) is
         // engaged with that player only: it stays with them, dead or not,
@@ -613,7 +629,8 @@ namespace {
         }
         const uintptr_t s_Knowledge = KnowledgeOf(p_Actor);
         int s_Best = s_Local;
-        Awareness s_BestAwareness;
+        Awareness s_BestAwareness, s_CurrentAwareness;
+        bool s_CurrentThere = false, s_BestSuspect = false, s_CurrentSuspect = false;
         float s_BestDistance = 1e30f;
         for (int i = 0; i < 4; ++i) {
             float s_Hero[3];
@@ -621,16 +638,60 @@ namespace {
                 continue;
             }
             const Awareness s_Awareness = s_Knowledge ? AwarenessOf(s_Knowledge, i) : Awareness {};
+            const bool s_Suspect = s_Awareness.m_Sees && Trespassing(i);
+            if (i == s_Current) {
+                s_CurrentAwareness = s_Awareness;
+                s_CurrentThere = true;
+                s_CurrentSuspect = s_Suspect;
+            }
             const float s_Dx = s_Hero[0] - s_Npc[0], s_Dy = s_Hero[1] - s_Npc[1], s_Dz = s_Hero[2] - s_Npc[2];
             const float s_Distance = s_Dx * s_Dx + s_Dy * s_Dy + s_Dz * s_Dz;
-            const auto s_Rank = std::tuple { s_Awareness.m_Sees, s_Awareness.m_Latest, -s_Distance };
-            if (s_Rank > std::tuple { s_BestAwareness.m_Sees, s_BestAwareness.m_Latest, -s_BestDistance }) {
+            const auto s_Rank = std::tuple { s_Suspect, s_Awareness.m_Sees, s_Awareness.m_Latest, -s_Distance };
+            if (s_Rank > std::tuple { s_BestSuspect, s_BestAwareness.m_Sees, s_BestAwareness.m_Latest, -s_BestDistance }) {
+                s_BestSuspect = s_Suspect;
                 s_BestAwareness = s_Awareness;
                 s_BestDistance = s_Distance;
                 s_Best = i;
             }
         }
+        if (s_CurrentThere && Attention(p_Actor) > 0.f && (s_CurrentSuspect || !s_BestSuspect) &&
+            (s_CurrentAwareness.m_Sees || !s_BestAwareness.m_Sees)) {
+            return s_Current;
+        }
         return s_Best;
+    }
+
+    // Moves the NPC's perception state from one focus player to another.
+    void SwitchAttention(uintptr_t p_Actor, int p_From, int p_To) {
+        const uintptr_t s_Knowledge = KnowledgeOf(p_Actor);
+        AttentionBlock s_Block;
+        if (!s_Knowledge || !Memory::Read(s_Knowledge + c_AttentionBegin, s_Block.data(), s_Block.size())) {
+            return;
+        }
+        std::lock_guard s_Lock(g_FocusMutex);
+        g_Attention[{ p_Actor, p_From }] = s_Block;
+        const auto s_Saved = g_Attention.find({ p_Actor, p_To });
+        if (s_Saved != g_Attention.end()) {
+            s_Block = s_Saved->second;
+        }
+        else {
+            const auto s_Calm = g_CalmAttention.find(p_Actor);
+            s_Block = s_Calm != g_CalmAttention.end() ? s_Calm->second : AttentionBlock {};
+        }
+        Memory::Write(s_Knowledge + c_AttentionBegin, s_Block.data(), s_Block.size());
+    }
+
+    // Remembers what the NPC's perception state looks like without
+    // attention, the start for players it has not perceived yet.
+    void NoteCalm(uintptr_t p_Actor) {
+        const uintptr_t s_Knowledge = KnowledgeOf(p_Actor);
+        float s_Attention = 1.f;
+        AttentionBlock s_Block;
+        if (s_Knowledge && Memory::Read(s_Knowledge + 0x64, s_Attention) && s_Attention <= 0.f &&
+            Memory::Read(s_Knowledge + c_AttentionBegin, s_Block.data(), s_Block.size())) {
+            std::lock_guard s_Lock(g_FocusMutex);
+            g_CalmAttention[p_Actor] = s_Block;
+        }
     }
 
     // Running NPC code as its focus player: their sensor in the actor
@@ -654,6 +715,13 @@ namespace {
             !Memory::Read(s_Call.m_Knowledge + 0x48, s_HostRelation)) {
             return;
         }
+        // One reference for the call (relation refcount +8), so the game's
+        // own take-and-release pairs inside cannot free it meanwhile; it goes
+        // back to what it was after, without freeing.
+        int32_t s_References = 0;
+        Memory::Read(s_Call.m_Relation + 8, s_References);
+        ++s_References;
+        Memory::Write(s_Call.m_Relation + 8, &s_References, sizeof(s_References));
         Memory::Write(Game() + c_HitmanSensorFieldRva, &s_Call.m_Sensor, sizeof(uintptr_t));
         Memory::Write(s_Call.m_Knowledge + 0x48, &s_Call.m_Relation, sizeof(uintptr_t));
         t_AsFocus = true;
@@ -662,6 +730,9 @@ namespace {
         }
         __finally {
             t_AsFocus = false;
+            Memory::Read(s_Call.m_Relation + 8, s_References);
+            --s_References;
+            Memory::Write(s_Call.m_Relation + 8, &s_References, sizeof(s_References));
             // If the game set a new hero relation meanwhile (refcounted, see
             // 0x14017ABC0), that one stays.
             uintptr_t s_Now = 0;
@@ -689,7 +760,7 @@ namespace {
             return Focused::Local;
         }
         const uintptr_t s_Knowledge = KnowledgeOf(p_Actor);
-        const uintptr_t s_Relation = s_Knowledge ? HeldRelation(p_Actor, s_Knowledge, p_Focus, g_Sensors[p_Focus].m_Words[0]) : 0;
+        const uintptr_t s_Relation = s_Knowledge ? RelationTo(s_Knowledge, g_Sensors[p_Focus].m_Words[0]) : 0;
         if (!s_Relation) {
             return Focused::Skipped;
         }
@@ -722,7 +793,12 @@ namespace {
 
         int s_Focus;
         if (p_Choose) {
+            NoteCalm(s_Actor);
+            const int s_Previous = FocusOf(s_Actor);
             s_Focus = ChooseFocus(s_Actor);
+            if (s_Focus != s_Previous) {
+                SwitchAttention(s_Actor, s_Previous, s_Focus);
+            }
             std::lock_guard s_Lock(g_FocusMutex);
             g_Focus[s_Actor] = s_Focus;
         }
@@ -857,6 +933,25 @@ namespace {
 
     void __fastcall OnSituationUpdate(uintptr_t p_Situation, uintptr_t p_Context);
 
+    // The player whose knowledge node a situation group names as its hero
+    // (+0x18, as the stand-off count 0x14046F560 compares), or -1.
+    int HeroOfGroup(uintptr_t p_Group) {
+        uintptr_t s_Node = 0, s_LocalSensor = 0, s_LocalNode = 0;
+        if (!p_Group || !Memory::Read(p_Group + 0x18, s_Node) || !s_Node) {
+            return -1;
+        }
+        if (Memory::Read(Game() + c_HitmanSensorFieldRva, s_LocalSensor) && s_LocalSensor && Memory::Read(s_LocalSensor, s_LocalNode) &&
+            s_Node == s_LocalNode) {
+            return Players::LocalMultiplayerSlot();
+        }
+        for (int i = 0; i < 4; ++i) {
+            if (g_Sensors[i].m_Built && g_Sensors[i].m_Words[0] == s_Node) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     int SituationOwner(uintptr_t p_Situation) {
         const auto s_Known = g_SituationOwners.find(p_Situation);
         if (s_Known != g_SituationOwners.end()) {
@@ -864,7 +959,14 @@ namespace {
         }
         uintptr_t s_Group = 0;
         uint32_t s_Count = 0;
-        if (!Memory::Read(p_Situation + 0x20, s_Group) || !s_Group || !Memory::Read(s_Group + 0x1038, s_Count) || !s_Count) {
+        if (!Memory::Read(p_Situation + 0x20, s_Group) || !s_Group) {
+            return -1;
+        }
+        if (const int s_Hero = HeroOfGroup(s_Group); s_Hero >= 0) {
+            g_SituationOwners[p_Situation] = s_Hero;
+            return s_Hero;
+        }
+        if (!Memory::Read(s_Group + 0x1038, s_Count) || !s_Count) {
             return -1; // no members yet: undecided
         }
         int s_Votes[4] = {};
@@ -978,6 +1080,49 @@ namespace {
             for (const auto& s_Ref : Globals::ActorManager->m_activatedActors) {
                 g_ActorByEntity[reinterpret_cast<uintptr_t>(s_Ref.m_entityRef.m_pObj)] = reinterpret_cast<uintptr_t>(s_Ref.m_pInterfaceRef);
             }
+        }
+    }
+
+    // The HUD status bar (ZHM5IngameMessageBarManager vf2 -> 0x14046FCF0)
+    // picks "searching", "trespassing", ... from the active situations
+    // (types 0xF, 9, 7) without asking whose they are (only stand-offs are
+    // matched to the local hero). While it runs on the host, the situation
+    // list holds only situations about the local player or about no player.
+    constexpr uintptr_t c_MessageBarStatusRva = 0x46FCF0;
+    constexpr uintptr_t c_SituationListRva = 0x3154B30, c_SituationCountRva = 0x3154E10;
+    constexpr int c_SituationCapacity = (0x3154E10 - 0x3154B30) / 8;
+    using MessageBarStatus_t = void(__fastcall*)(uintptr_t p_A, uintptr_t p_B, uintptr_t p_C, uintptr_t p_D);
+    MessageBarStatus_t g_MessageBarStatus = nullptr;
+
+    void __fastcall OnMessageBarStatus(uintptr_t p_A, uintptr_t p_B, uintptr_t p_C, uintptr_t p_D) {
+        int32_t s_Count = 0;
+        uintptr_t s_List[c_SituationCapacity] = {};
+        const int s_Local = Players::LocalMultiplayerSlot();
+        if (!g_PerPlayerSituations || Role() != 1 || !CheckLevel() || !Memory::Read(Game() + c_SituationCountRva, s_Count) || s_Count <= 0 ||
+            s_Count > c_SituationCapacity || !Memory::Read(Game() + c_SituationListRva, s_List, s_Count * sizeof(uintptr_t))) {
+            g_MessageBarStatus(p_A, p_B, p_C, p_D);
+            return;
+        }
+        uintptr_t s_Mine[c_SituationCapacity] = {};
+        int32_t s_MineCount = 0;
+        for (int32_t i = 0; i < s_Count; ++i) {
+            const int s_Hero = HeroOfGroup(s_List[i]);
+            if (s_Hero < 0 || s_Hero == s_Local) {
+                s_Mine[s_MineCount++] = s_List[i];
+            }
+        }
+        if (s_MineCount == s_Count) {
+            g_MessageBarStatus(p_A, p_B, p_C, p_D);
+            return;
+        }
+        Memory::Write(Game() + c_SituationListRva, s_Mine, s_Count * sizeof(uintptr_t));
+        Memory::Write(Game() + c_SituationCountRva, &s_MineCount, sizeof(s_MineCount));
+        __try {
+            g_MessageBarStatus(p_A, p_B, p_C, p_D);
+        }
+        __finally {
+            Memory::Write(Game() + c_SituationListRva, s_List, s_Count * sizeof(uintptr_t));
+            Memory::Write(Game() + c_SituationCountRva, &s_Count, sizeof(s_Count));
         }
     }
 
@@ -1137,31 +1282,20 @@ namespace {
     }
 
     // Actor deactivation (0x14016A8C0, (actor manager, actor index); the
-    // actor at manager+0x10+index*0x10), from ZActor::vf7 and when a level
-    // ends: the references held on the actor's relations to other players
-    // go back through the game's release (0x1400DAB80, frees at zero) while
-    // the actor's knowledge still exists.
+    // actor at manager+0x10+index*0x10): what is kept per actor goes.
     constexpr uintptr_t c_DeactivateActorRva = 0x16A8C0;
-    constexpr uintptr_t c_ReleaseRelationRva = 0xDAB80;
     using DeactivateActor_t = void(__fastcall*)(uintptr_t p_Manager, int32_t p_Index);
     DeactivateActor_t g_DeactivateActor = nullptr;
 
     void __fastcall OnDeactivateActor(uintptr_t p_Manager, int32_t p_Index) {
         uintptr_t s_Actor = 0;
         if (p_Index >= 0 && Memory::Read(p_Manager + 0x10 + static_cast<uintptr_t>(p_Index) * 0x10, s_Actor) && s_Actor) {
-            std::vector<uintptr_t> s_Release;
-            {
-                std::lock_guard s_Lock(g_FocusMutex);
-                for (auto s_It = g_Relations.lower_bound({ s_Actor, INT_MIN }); s_It != g_Relations.end() && s_It->first.first == s_Actor;) {
-                    s_Release.push_back(s_It->second);
-                    s_It = g_Relations.erase(s_It);
-                }
-                g_Focus.erase(s_Actor);
-                g_BehaviorFocus.erase(s_Actor);
-            }
-            for (uintptr_t s_Relation : s_Release) {
-                uintptr_t s_Holder = s_Relation, s_Result;
-                Memory::Call(Game() + c_ReleaseRelationRva, { reinterpret_cast<uintptr_t>(&s_Holder), 0, 0, 0 }, s_Result);
+            std::lock_guard s_Lock(g_FocusMutex);
+            g_Focus.erase(s_Actor);
+            g_BehaviorFocus.erase(s_Actor);
+            g_CalmAttention.erase(s_Actor);
+            for (auto s_It = g_Attention.lower_bound({ s_Actor, INT_MIN }); s_It != g_Attention.end() && s_It->first.first == s_Actor;) {
+                s_It = g_Attention.erase(s_It);
             }
         }
         g_DeactivateActor(p_Manager, p_Index);
@@ -1538,7 +1672,7 @@ std::string Heroes::Describe() {
     size_t s_Relations = 0;
     {
         std::lock_guard s_Lock(g_FocusMutex);
-        s_Relations = g_Relations.size();
+        s_Relations = g_Attention.size();
         for (const auto& [s_Actor, s_Slot] : g_Focus) {
             if (s_Slot >= 0 && s_Slot < 4) {
                 ++s_Focus[s_Slot];
@@ -1549,7 +1683,7 @@ std::string Heroes::Describe() {
     }
     int s_Length = snprintf(s_Text, sizeof(s_Text),
                             "role %d passes %d sent %d received %d copied %d; NPCs focused on 0..3: %d %d %d %d, seeing their focus: %d %d %d %d, "
-                            "relations held %zu, behaviour runs as another player %d, situation updates %d, disguise loads %d;",
+                            "attention blocks kept %zu, behaviour runs as another player %d, situation updates %d, disguise loads %d;",
                             Role(), g_Passes, g_Sent, g_ReceivedCount, g_Copied, s_Focus[0], s_Focus[1], s_Focus[2], s_Focus[3], s_Seeing[0],
                             s_Seeing[1], s_Seeing[2], s_Seeing[3], s_Relations, g_BehaviorRuns.load(), g_SituationRuns.load(), g_DisguiseLoads.load());
     {
@@ -1664,6 +1798,7 @@ void Heroes::Install() {
              std::tuple { c_CoverStepRva, reinterpret_cast<void*>(&OnCoverStep), reinterpret_cast<void**>(&g_CoverStep) },
              std::tuple { c_EvaluateActorRva, reinterpret_cast<void*>(&OnEvaluateActor), reinterpret_cast<void**>(&g_EvaluateActor) },
              std::tuple { c_SituationManagerUpdateRva, reinterpret_cast<void*>(&OnSituationManagerUpdate), reinterpret_cast<void**>(&g_SituationManagerUpdate) },
+             std::tuple { c_MessageBarStatusRva, reinterpret_cast<void*>(&OnMessageBarStatus), reinterpret_cast<void**>(&g_MessageBarStatus) },
              std::tuple { c_DisguiseUpdateRva, reinterpret_cast<void*>(&OnDisguiseUpdate), reinterpret_cast<void**>(&g_DisguiseUpdate) },
              std::tuple { c_DeactivateActorRva, reinterpret_cast<void*>(&OnDeactivateActor), reinterpret_cast<void**>(&g_DeactivateActor) },
              std::tuple { c_EnforcerCheckRva, reinterpret_cast<void*>(&OnEnforcerCheck), reinterpret_cast<void**>(&g_EnforcerCheck) },
