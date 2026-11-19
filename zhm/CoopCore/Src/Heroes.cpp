@@ -554,10 +554,39 @@ namespace {
         return AwarenessOf(p_Knowledge, p_Slot).m_Sees;
     }
 
-    // The focus: kept while the NPC has attention (it is about the focus);
-    // otherwise the player it sees, else the one it has the newest active
-    // fact about (heard shooting, ...), else the nearest; ties go to the
-    // nearest.
+    // NPC conditions (EAISharedEventType, on the NPC's own node: its
+    // ZKnowledge+0x10, +0x10) that mean it is dealing with a Hitman.
+    constexpr int32_t c_EngagedConditions[] = {
+        0x06,  // AISET_CloseCombatArrest
+        0x07,  // AISET_ReadyForCloseCombatArrest
+        0x8A,  // AISET_EscortingOut
+        0x95,  // AISET_Shooting
+        0xA1,  // AISET_StandOffEscalated
+        0xAD,  // AISET_InArrest
+        0xAE,  // AISET_Arrestor
+        0xAF,  // AISET_InCombat
+        0xB0,  // AISET_InCombatWithGuards
+        0xB3,  // AISET_CloseCombat
+    };
+
+    bool Engaged(uintptr_t p_Actor) {
+        const uintptr_t s_Knowledge = KnowledgeOf(p_Actor);
+        uintptr_t s_Self = 0, s_Node = 0, s_Has = 0;
+        if (!s_Knowledge || !Memory::Read(s_Knowledge + 0x10, s_Self) || !s_Self || !Memory::Read(s_Self + 0x10, s_Node) || !s_Node) {
+            return false;
+        }
+        for (const int32_t s_Id : c_EngagedConditions) {
+            if (Memory::Call(Game() + c_ConditionHasRva, { s_Node, static_cast<uintptr_t>(s_Id), 0, 0 }, s_Has) && (s_Has & 0xFF)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The focus: kept while the NPC has attention (it is about the focus) or
+    // is engaged (above); otherwise the player it sees, else the one it has
+    // the newest active fact about (heard shooting, ...), else the nearest;
+    // ties go to the nearest.
     int ChooseFocus(uintptr_t p_Actor) {
         const int s_Local = Players::LocalMultiplayerSlot();
         int s_Current = s_Local;
@@ -569,6 +598,12 @@ namespace {
             }
         }
         if (Attention(p_Actor) > 0.f && Players::Hitman(s_Current)) {
+            return s_Current;
+        }
+        // An NPC engaged with its player (arrest, combat, stand-off, ...) is
+        // engaged with that player only: it stays with them, dead or not,
+        // until it calms down, so its alert state never carries over.
+        if (Engaged(p_Actor) && s_Current >= 0 && s_Current < 4 && (s_Current == s_Local || g_Sensors[s_Current].m_Built)) {
             return s_Current;
         }
 
