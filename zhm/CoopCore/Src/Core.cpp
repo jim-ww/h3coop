@@ -10,6 +10,7 @@
 #include "Heroes.h"
 #include "Loadout.h"
 #include "Melee.h"
+#include "Planning.h"
 #include "Items.h"
 #include "Net.h"
 #include "LobbyJoin.h"
@@ -129,6 +130,7 @@ COOP_EXPORT void CoopCore_Load(const CoopHost* p_Host) {
     Items::Install();
     Loadout::Install();
     Melee::Install();
+    Planning::Install();
     Doors::Install();
     Focus::Install();
     Heroes::Install();
