@@ -49,7 +49,9 @@ How a normal mission becomes a co-op match, and what is still open. Built
 - `h3coop_second_hitman.brick`: Knight's Hitman and its hero spawn at the
   scene's origin, nothing else, so one brick serves every scene. CoopCore
   puts that Hitman one metre right of the other Hitman, facing the same way,
-  during the first seconds of a level (any entrance works); Hitmen that start
+  from one to four seconds after the level starts running (any entrance
+  works; the other Hitman reaches its entrance only then, so placing during
+  loading left the second one far off, as seen in Paris); Hitmen that start
   within 3 m stay put.
 - The co-op contracts as `.contract.json`: h3mod puts them into the game's
   own contract list (`contracts.ores`), where a joining game looks the

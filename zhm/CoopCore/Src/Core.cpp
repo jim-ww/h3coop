@@ -72,17 +72,20 @@ namespace {
         }
     }
 
-    // The co-op brick's Hitman (Knight's character, CoopMissions mod) starts
-    // at its scene's origin, as one brick serves every scene and players can
-    // start at any of a mission's entrances: for the first seconds of each of
-    // its Hitmen, every machine puts it a metre right of the other Hitman,
-    // facing the same way. Hitmen that start close (the sniper maps' own
-    // spawns) stay where they are.
+    // The co-op brick's Hitman (Knight's character, h3coop mod) starts at its
+    // scene's origin, as one brick serves every scene and players can start
+    // at any of a mission's entrances: every machine puts it a metre right of
+    // the other Hitman, facing the same way. The other Hitman only reaches
+    // its entrance when the level starts (while loading both stand
+    // elsewhere), so this waits for the running level and a moment more,
+    // then corrects for a few seconds. Hitmen that start close (the sniper
+    // maps' own spawns) stay where they are.
     constexpr uint32_t c_SecondHeroData1 = 0xA6E8CD0E; // a6e8cd0e-e991-...
-    constexpr float c_PlaceWindow = 3.f;
+    constexpr float c_PlaceDelay = 1.f;
+    constexpr float c_PlaceWindow = 4.f;
     constexpr float c_PlaceDistance = 3.f;
     void* g_PlacedHitman = nullptr;
-    float g_SincePlaced = 0.f;
+    float g_SincePlaced = 0.f; // running level time since its Hitman appeared
 
     void PlaceSecondHitman(float p_Seconds) {
         int s_Second = -1, s_Anchor = -1;
@@ -102,11 +105,12 @@ namespace {
             g_PlacedHitman = s_Hitman;
             g_SincePlaced = 0.f;
         }
-        if (!s_Hitman || s_Anchor < 0 || g_SincePlaced > c_PlaceWindow) {
+        if (!s_Hitman || s_Anchor < 0 || !Players::LevelRunning() || g_SincePlaced > c_PlaceWindow) {
             return;
         }
         g_SincePlaced += p_Seconds;
-        if (Players::Distance(s_Second, s_Anchor) > c_PlaceDistance && Players::PlaceBeside(s_Second, s_Anchor, 1.f)) {
+        if (g_SincePlaced >= c_PlaceDelay && Players::Distance(s_Second, s_Anchor) > c_PlaceDistance &&
+            Players::PlaceBeside(s_Second, s_Anchor, 1.f)) {
             Log("[CoopProbe] put the second Hitman (slot {}) beside slot {}", s_Second, s_Anchor);
         }
     }

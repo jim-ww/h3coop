@@ -349,3 +349,10 @@ int Players::MovementIndex(int p_Slot, const char* p_Class, bool* p_Current) {
 
     return -1;
 }
+
+bool Players::LevelRunning() {
+    const auto s_Game = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+    uintptr_t s_State = 0;
+    uint32_t s_Value = 0;
+    return Memory::Read(s_Game + 0x30CBCE8, s_State) && s_State && Memory::Read(s_State, s_Value) && s_Value > 2 && s_Value != 5;
+}

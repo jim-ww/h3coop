@@ -182,16 +182,9 @@ namespace {
         g_ReceivedConditions.clear();
     }
 
-    // The AI tick (0x14016D2F0) only runs while the game's level state
-    // (*(*0x1430CBCE8)) is above 2 and not 5; dying, restarting and loading
-    // are outside that.
-    constexpr uintptr_t c_LevelStateRva = 0x30CBCE8;
-
+    // The AI tick (0x14016D2F0) only runs while a level runs.
     bool LevelRunning() {
-        uintptr_t s_State = 0;
-        uint32_t s_Value = 0;
-        return Memory::Read(Game() + c_LevelStateRva, s_State) && s_State && Memory::Read(s_State, s_Value) && s_Value > 2 &&
-               s_Value != 5;
+        return Players::LevelRunning();
     }
 
     // False while there is no running level; forgets the last one when it

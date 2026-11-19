@@ -652,13 +652,10 @@ void Items::Update() {
     std::vector<Removal> s_Due;
     std::vector<std::pair<int, Removal>> s_Drops;
 
-    // While no level runs (dying, restarting, loading: the level state
-    // *(*0x1430CBCE8) is 2 or less, or 5) items are freed wholesale without
-    // passing the destroy hook: forget every item seen.
+    // While no level runs (dying, restarting, loading) items are freed
+    // wholesale without passing the destroy hook: forget every item seen.
     {
-        uintptr_t s_State = 0;
-        uint32_t s_Value = 0;
-        if (!Memory::Read(Game() + 0x30CBCE8, s_State) || !s_State || !Memory::Read(s_State, s_Value) || s_Value <= 2 || s_Value == 5) {
+        if (!Players::LevelRunning()) {
             std::lock_guard s_Lock(g_Mutex);
             g_Items.clear();
             g_ItemsNext.clear();

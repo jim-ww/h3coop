@@ -47,6 +47,10 @@ namespace Players {
     // Distance between two slots' Hitmen, or a negative number.
     float Distance(int p_Slot, int p_Other);
 
+    // Whether a level is running: the game's level state (*(*0x1430CBCE8))
+    // is above 2 and not 5; loading, dying and restarting are outside that.
+    bool LevelRunning();
+
     // Puts slot N's Hitman p_Right metres to the right of p_Anchor's, facing
     // the same way.
     bool PlaceBeside(int p_Slot, int p_Anchor, float p_Right);
