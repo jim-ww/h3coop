@@ -224,6 +224,15 @@ namespace {
     void* __fastcall OnPerform(void* p_Action, void** p_Hitman, uintptr_t p_C, uintptr_t p_D) {
         const int s_Slot = Players::SlotOfEntityRef(p_Hitman ? *p_Hitman : nullptr);
 
+        // The host performs what clients ask for. A client sees some actions
+        // the host has switched off (ZHM5Action::m_bVisible, +0x88), such as
+        // picking up the weapon a living guard holds: those are refused.
+        uint8_t s_Visible = 1;
+        if (!IsClient() && s_Slot >= 0 && s_Slot != Players::LocalMultiplayerSlot() && p_Action &&
+            Memory::Read(reinterpret_cast<uintptr_t>(p_Action) + 0x88, s_Visible) && !s_Visible) {
+            Logger::Info("[CoopProbe] refused action {} from slot {}: not available on the host", p_Action, s_Slot);
+            return nullptr;
+        }
 
         if (s_Slot >= 0) {
             g_LastActor = s_Slot;
