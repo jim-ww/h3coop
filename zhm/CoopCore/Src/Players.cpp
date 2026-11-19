@@ -356,3 +356,21 @@ bool Players::LevelRunning() {
     uint32_t s_Value = 0;
     return Memory::Read(s_Game + 0x30CBCE8, s_State) && s_State && Memory::Read(s_State, s_Value) && s_Value > 2 && s_Value != 5;
 }
+
+int Players::RemotePlayers() {
+    int s_Count = 0;
+    __try {
+        if (!Globals::PlayerRegistry) {
+            return 0;
+        }
+        for (int i = 0; i < 4; ++i) {
+            const auto& s_Controller = Globals::PlayerRegistry->m_aPlayerData[i].m_Controller;
+            if (!s_Controller.m_bLocalPlayer && s_Controller.m_pNetPlayer) {
+                ++s_Count;
+            }
+        }
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return s_Count;
+}

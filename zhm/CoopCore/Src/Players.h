@@ -47,6 +47,9 @@ namespace Players {
     // Distance between two slots' Hitmen, or a negative number.
     float Distance(int p_Slot, int p_Other);
 
+    // Players of other machines in the session (lobby or level).
+    int RemotePlayers();
+
     // Whether a level is running: the game's level state (*(*0x1430CBCE8))
     // is above 2 and not 5; loading, dying and restarting are outside that.
     bool LevelRunning();

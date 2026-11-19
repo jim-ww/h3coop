@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "Logging.h"
 #include "Memory.h"
+#include "Players.h"
 
 #include <MinHook.h>
 #include <Windows.h>
@@ -88,10 +89,11 @@ namespace {
     // Set before the page's own code, which sets up the lobby from the mode.
     // Entering the mode is what sets the lobby up: a co-op planning page
     // opened again (after picking a loadout item) while the mode was still
-    // active got no lobby, so the mode is left and entered again.
+    // active got no lobby, so the mode is left and entered again. Not with
+    // another player in the lobby, whom that would drop.
     void* __fastcall OnOpened(uintptr_t p_Controller, void* p_A, void* p_B, void* p_C) {
         if (WantsSniper(p_Controller)) {
-            if (CurrentMode() == c_SniperMode) {
+            if (CurrentMode() == c_SniperMode && Players::RemotePlayers() == 0) {
                 SetMode(0);
             }
             SetMode(c_SniperMode);
