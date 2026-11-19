@@ -325,11 +325,22 @@ module.exports = function h3coop(controller) {
 
     // Co-op contracts are resolved on demand from the original's id.
     let resolvingCoop = false
+    // Peacock runs this hook on every contract lookup (the Hub page makes
+    // hundreds); flipping and looking up every id made the Hub take over 10 s
+    // and the game time out. Only ids of known contracts' co-op versions are
+    // looked up, from a map remade at most once a minute (Peacock fills its
+    // lists after plugins load, elusive targets later still).
+    let coopIds = new Map()
+    let coopIdsAt = 0
     controller.hooks.getContractManifest.tap(TAG, (id, gameVersion) => {
         if (resolvingCoop) {
             return undefined
         }
-        const originalId = flipId(id)
+        if (!coopIds.has(id?.toLowerCase()) && Date.now() - coopIdsAt > 60_000) {
+            coopIds = new Map(knownContractIds(controller).map((original) => [flipId(original), original]))
+            coopIdsAt = Date.now()
+        }
+        const originalId = coopIds.get(id?.toLowerCase())
         if (!originalId) {
             return undefined
         }
