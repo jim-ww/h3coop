@@ -71,6 +71,13 @@ of them see their focus.
   field only, identity unchanged), so what it writes to "the hero" (close
   combat's AISET `0x138`, ...) lands on that player.
 
+All of it runs only while the level runs (the AI tick's own gate: level
+state `*(*0x1430CBCE8)` above 2 and not 5), so dying, restarting and loading
+run the game's code untouched. The references CoopCore holds on NPCs'
+relations to other players are released through the game's release
+(`0x1400DAB80`) when the actor is deactivated (`0x14016A8C0`), not left in the
+relation map past the level.
+
 Next: test all of it live. `zhm/cmd.sh 1 heroes` counts NPC focus, sight,
 behaviour runs, situation updates and disguise loads per player;
 `heroes <part> off|on` (perception, cover, behaviour, situations, disguise,

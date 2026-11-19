@@ -77,6 +77,10 @@ whose state differs between machines:
 5. If a detail differs (the swing side), read the function again for what it
    computes from local data and send that value too.
 
+Faults (each address once per run, with a stack) are also appended to
+`Retail/mods/coop/crashes.log` (and the second game's copy), which a game
+restart does not empty, unlike `ZHMModLoader.log`.
+
 Log lines from CoopCore go to `Retail/ZHMModLoader.log` (host) and
 `p2/ZHMModLoader.log` (second game); add temporary `Logger::Info` lines with
 a common prefix and grep both. Watchpoints and hooks that log call stacks
