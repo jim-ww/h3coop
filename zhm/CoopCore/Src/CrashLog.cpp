@@ -13,7 +13,7 @@ namespace {
     void* g_Handler = nullptr;
 
     // ZHMModLoader.log starts empty with every game start, so faults are also
-    // appended to mods/coop/crashes.log next to the core, which is kept.
+    // appended to Retail/mods/coop/crashes.log, which is kept.
     FILE* g_File = nullptr;
 
     template <typename... Args>
@@ -21,31 +21,30 @@ namespace {
         const std::string s_Line = fmt::format(p_Format, p_Args...);
         Log("{}", s_Line);
         if (g_File) {
-            fprintf(g_File, "%s\n", s_Line.c_str());
+            fprintf(g_File, "[%lu] %s\n", GetCurrentProcessId(), s_Line.c_str());
             fflush(g_File);
         }
     }
 
     void OpenFile() {
-        HMODULE s_Self = nullptr;
-        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           reinterpret_cast<LPCSTR>(&OpenFile), &s_Self);
+        // The core runs from a copy in the temp folder (CoopProbe), so the
+        // file goes next to the game: Retail/mods/coop.
         char s_Path[MAX_PATH] = {};
-        if (!s_Self || !GetModuleFileNameA(s_Self, s_Path, MAX_PATH)) {
+        if (!GetModuleFileNameA(nullptr, s_Path, MAX_PATH)) {
             return;
         }
         char* s_Slash = strrchr(s_Path, '\\');
         if (!s_Slash) {
             return;
         }
-        strcpy_s(s_Slash + 1, MAX_PATH - (s_Slash + 1 - s_Path), "crashes.log");
+        strcpy_s(s_Slash + 1, MAX_PATH - (s_Slash + 1 - s_Path), "mods\\coop\\crashes.log");
         if (fopen_s(&g_File, s_Path, "a") == 0 && g_File) {
             const time_t s_Now = time(nullptr);
             char s_Time[32] = {};
             tm s_Local {};
             localtime_s(&s_Local, &s_Now);
             strftime(s_Time, sizeof(s_Time), "%Y-%m-%d %H:%M:%S", &s_Local);
-            fprintf(g_File, "== core loaded %s\n", s_Time);
+            fprintf(g_File, "[%lu] == core loaded %s\n", GetCurrentProcessId(), s_Time);
             fflush(g_File);
         }
     }
