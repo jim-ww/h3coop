@@ -899,6 +899,19 @@ namespace {
             return;
         }
 
+        // export <module> <name>: an exported function's address, for hooking
+        // code outside the game (the Steam API's interfaces).
+        if (s_Command == "export") {
+            std::string s_Name;
+            s_Words >> s_Name;
+            const HMODULE s_Module = GetModuleHandleA(s_Expression.c_str());
+            const FARPROC s_Function = s_Module ? GetProcAddress(s_Module, s_Name.c_str()) : nullptr;
+            char s_Text[64];
+            snprintf(s_Text, sizeof(s_Text), "%p", reinterpret_cast<void*>(s_Function));
+            p_Out << (s_Function ? s_Text : "error: not found") << "\n";
+            return;
+        }
+
         if (s_Command == "hook" || s_Command == "unhook") {
             if (Address(s_Expression, s_Address, p_Out)) {
                 p_Out << (s_Command == "hook" ? Probe::Hook(s_Address) : Probe::Unhook(s_Address)) << "\n";

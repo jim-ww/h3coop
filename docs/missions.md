@@ -47,12 +47,16 @@ How a normal mission becomes a co-op match, and what is still open. Built
 ## The mod (`mods/h3coop`)
 
 - `h3coop_second_hitman.brick`: Knight's Hitman and its hero spawn at the
-  scene's origin, nothing else, so one brick serves every scene. CoopCore
-  puts that Hitman one metre right of the other Hitman, facing the same way,
-  from one to four seconds after the level starts running (any entrance
-  works; the other Hitman reaches its entrance only then, so placing during
-  loading left the second one far off, as seen in Paris); Hitmen that start
-  within 3 m stay put.
+  scene's origin, nothing else, so one brick serves every scene. In
+  multiplayer only spawns flagged for it place a Hitman, and that spawn
+  places each machine's local Hitman, so both started at the origin (under
+  the world in Paris). `Spawn.cpp` records the level's hero spawns
+  (ZHeroSpawn vf6) and, from one to four seconds after the level runs, puts
+  every Hitman at the spawn of the contract's chosen entrance
+  (`ZContractsManager` `m_EnabledEntranceId`), a metre apart to its right in
+  slot order, the way the spawn places one (transform through the spatial
+  entity, Hitman and camera reset; setting `m_mTransform` was undone). The
+  host places all of them, a client its own. Not tested live.
 - The co-op contracts as `.contract.json`: h3mod puts them into the game's
   own contract list (`contracts.ores`), where a joining game looks the
   lobby's contract up; without them the joiner never left its menu and the
