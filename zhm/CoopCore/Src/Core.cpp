@@ -9,6 +9,7 @@
 #include "Focus.h"
 #include "Heroes.h"
 #include "Loadout.h"
+#include "Melee.h"
 #include "Items.h"
 #include "Net.h"
 #include "LobbyJoin.h"
@@ -127,6 +128,7 @@ COOP_EXPORT void CoopCore_Load(const CoopHost* p_Host) {
     Actions::Install();
     Items::Install();
     Loadout::Install();
+    Melee::Install();
     Doors::Install();
     Focus::Install();
     Heroes::Install();
@@ -164,6 +166,7 @@ COOP_EXPORT void CoopCore_Frame(float p_Seconds) {
     Net::Update();
     Items::Update();
     Doors::Update();
+    Melee::Update();
     Heroes::Update();
 
     // The players overview, logged when it changes, checked every 2 s.
