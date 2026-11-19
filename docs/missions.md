@@ -73,9 +73,10 @@ How a normal mission becomes a co-op match, and what is still open. Built
 
 ## Tools
 
-- `re/rpkgcat` reads game resources by path or hash (h3mod's rpkg reader):
-  `go run ./re/rpkgcat Runtime "[assembly:/...].pc_json"`, `-refs` for a
-  resource's type and references, `-o dir` to save. Menu JSON lives under
+- `h3mod extract` reads game resources by path or hash (newest patch wins):
+  `nix run .#default -- extract "[assembly:/...].pc_json"` from the h3mod
+  folder; `--refs` for a resource's type, archive and named references,
+  `-o dir` to save, `--mods` to include deployed mods. Menu JSON lives under
   `[assembly:/_pro/online/default/cloudstorage/resources/menusystem/...]`.
 - Entity templates (TEMP) convert to JSON with h3mod's Linux `ResourceTool`
   (`ResourceTool HM3 convert TEMP in out.json`); on NixOS run it through the
