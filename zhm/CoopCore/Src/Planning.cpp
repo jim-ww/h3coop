@@ -70,10 +70,31 @@ namespace {
         return s_Size == 6 && Memory::Read(reinterpret_cast<uintptr_t>(s_Value.m_Chars), s_Text, 6) && !memcmp(s_Text, "sniper", 6);
     }
 
+    // The active game mode's index (its object at +0x88, vf20), or -1.
+    int CurrentMode() {
+        uintptr_t s_Mode = 0, s_VTable = 0, s_Index = 0;
+        if (!Memory::Read(Game() + c_GameModesRva + 0x88, s_Mode) || !s_Mode || !Memory::Read(s_Mode, s_VTable) || !s_VTable ||
+            !Memory::Read(s_VTable + 0xA0, s_Index) || !s_Index) {
+            return -1;
+        }
+        uintptr_t s_Result = 0;
+        return Memory::Call(s_Index, { s_Mode, 0, 0, 0 }, s_Result) ? static_cast<int>(s_Result) : -1;
+    }
+
+    void SetMode(int p_Mode) {
+        reinterpret_cast<void(__fastcall*)(uintptr_t, int)>(Game() + c_SetGameModeRva)(Game() + c_GameModesRva, p_Mode);
+    }
+
     // Set before the page's own code, which sets up the lobby from the mode.
+    // Entering the mode is what sets the lobby up: a co-op planning page
+    // opened again (after picking a loadout item) while the mode was still
+    // active got no lobby, so the mode is left and entered again.
     void* __fastcall OnOpened(uintptr_t p_Controller, void* p_A, void* p_B, void* p_C) {
         if (WantsSniper(p_Controller)) {
-            reinterpret_cast<void(__fastcall*)(uintptr_t, int)>(Game() + c_SetGameModeRva)(Game() + c_GameModesRva, c_SniperMode);
+            if (CurrentMode() == c_SniperMode) {
+                SetMode(0);
+            }
+            SetMode(c_SniperMode);
             Log("[CoopProbe] co-op planning: sniper game mode");
         }
         return g_Opened(p_Controller, p_A, p_B, p_C);
