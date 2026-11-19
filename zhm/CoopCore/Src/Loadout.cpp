@@ -19,8 +19,7 @@
 namespace {
     // HITMAN3.exe 3.290.1: every item a character, a stash point or a spawner
     // gets is requested from the world inventory (0x140DE8430: world
-    // inventory, const ZRepositoryID*, online instance id, callback, entity
-    // id); a request answered with the invalid ticket (*0x1430CE4D4) creates
+    // inventory, const ZRepositoryID*, and eight more); a request answered with the invalid ticket (*0x1430CE4D4) creates
     // nothing, which every caller handles (CreateItem returns null).
     //
     // The co-op contract keeps the sniper maps' character setup, so both
@@ -47,8 +46,10 @@ namespace {
     // confirmed; the other two by their bricks' and locations' names).
     constexpr const char* c_SniperScenes[] = { "hawk", "falcon", "seagull", "salty", "caged" };
 
-    using RequestItem_t = uint32_t(__fastcall*)(void* p_Inventory, const uint8_t* p_RepositoryId, void* p_InstanceId, void* p_Callback,
-                                                uint64_t p_EntityId);
+    // Ten arguments; only the first two are read here, the rest are passed
+    // on as they came.
+    using RequestItem_t = uint32_t(__fastcall*)(void* p_Inventory, const uint8_t* p_RepositoryId, void* p_3, void* p_4, void* p_5, void* p_6,
+                                                void* p_7, void* p_8, void* p_9, uint64_t p_10);
     RequestItem_t g_RequestItem = nullptr;
 
     // ZRepositoryID is a ZGuid: u32, u16, u16, 8 bytes.
@@ -84,7 +85,8 @@ namespace {
                            [&](const char* p_Name) { return s_Scene.find(p_Name) != std::string::npos; });
     }
 
-    uint32_t __fastcall OnRequestItem(void* p_Inventory, const uint8_t* p_RepositoryId, void* p_InstanceId, void* p_Callback, uint64_t p_EntityId) {
+    uint32_t __fastcall OnRequestItem(void* p_Inventory, const uint8_t* p_RepositoryId, void* p_3, void* p_4, void* p_5, void* p_6, void* p_7,
+                                      void* p_8, void* p_9, uint64_t p_10) {
         if (p_RepositoryId) {
             const std::string s_Id = GuidText(p_RepositoryId);
             if (std::any_of(std::begin(c_SniperRifles), std::end(c_SniperRifles), [&](const char* p_Rifle) { return s_Id == p_Rifle; }) &&
@@ -95,7 +97,7 @@ namespace {
                 return s_Invalid;
             }
         }
-        return g_RequestItem(p_Inventory, p_RepositoryId, p_InstanceId, p_Callback, p_EntityId);
+        return g_RequestItem(p_Inventory, p_RepositoryId, p_3, p_4, p_5, p_6, p_7, p_8, p_9, p_10);
     }
 }
 
