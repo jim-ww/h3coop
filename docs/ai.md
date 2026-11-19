@@ -66,9 +66,15 @@ of them see their focus.
   as that player; the local state is back before the cycle's own area pass
   and after the update. Each switch costs one area pass.
 
+- Hitman updates: on the host another player's Hitman update
+  (`0x1402E5770`) runs with their knowledge node as the AI's hero (sensor
+  field only, identity unchanged), so what it writes to "the hero" (close
+  combat's AISET `0x138`, ...) lands on that player.
+
 Next: test all of it live. `zhm/cmd.sh 1 heroes` counts NPC focus, sight,
 behaviour runs, situation updates and disguise loads per player;
-`heroes <part> off|on` (perception, cover, behaviour, situations, disguise)
+`heroes <part> off|on` (perception, cover, behaviour, situations, disguise,
+hitman)
 switches one part back to host-only behaviour while the game runs, to find
 which part a problem comes from (the command lives in the uncommitted
 `Commands.cpp` with the items work).
