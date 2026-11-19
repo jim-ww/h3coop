@@ -64,6 +64,15 @@ How a normal mission becomes a co-op match, and what is still open. Built
   contract types (the Final Test that worked was a sniper-type contract with
   the same scene as the first story mission).
 - Per-player loadouts on the multiplayer planning page.
+- Progression: a co-op contract's Peacock session counts for the original
+  contract (the plugin points the session at `Metadata.H3CoopOf` right after
+  `GetForPlay2` and rebuilds its challenges): contract-specific challenges,
+  completion, escalation progress and location XP go to the original
+  mission. Not tested live.
+- The "Play co-op" link passes `gamemode: sniper`: the planning page
+  controller takes the session's game mode from that argument, and without it
+  the game started a "normal" session with no contract, which failed
+  ("error while trying to start the multiplayer session").
 - Scoring and the end screen. Agreed: the mission result and the rating
   (silent assassin and its penalties) are shared, challenges and their XP
   count for whoever completed them, progression goes to each player's own

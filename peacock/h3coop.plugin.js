@@ -21,7 +21,8 @@ const { multiplayerMenuDataRouter } = require("@peacockproject/core/multiplayer/
 const { getMultiplayerLoadoutData } = require("@peacockproject/core/multiplayer/multiplayerUtils")
 const { generateUserCentric } = require("@peacockproject/core/contracts/dataGen")
 const { getUserData } = require("@peacockproject/core/databaseHandler")
-const { enqueuePushMessage } = require("@peacockproject/core/eventHandler")
+const { enqueuePushMessage, getSession } = require("@peacockproject/core/eventHandler")
+const { contractRoutingRouter } = require("@peacockproject/core/contracts/contractRouting")
 const { hitsCategoryService } = require("@peacockproject/core/contracts/hitsCategoryService")
 const { log, LogLevel } = require("@peacockproject/core/loggingInterop")
 const { randomUUID } = require("crypto")
@@ -422,6 +423,28 @@ module.exports = function h3coop(controller) {
             return next()
         }
         res.json({ template: null, data: { LoadoutData: loadoutData(req) } })
+    })
+
+    // A co-op contract's session counts for the original contract: the game
+    // plays the co-op contract GetForPlay2 serves, while challenges (picked
+    // from the session's contract id when the session starts, including
+    // those for specific contracts), completion, escalation progress and XP
+    // go to the original. GetForPlay2 creates the session right after its
+    // answer is sent.
+    override(contractRoutingRouter, "post", "/GetForPlay2", (req, res, next) => {
+        res.on("finish", () => {
+            const session = getSession(req.jwt?.unique_name)
+            const coop = session && controller.resolveContract(session.contractId, session.gameVersion)
+            const original = coop?.Metadata?.H3CoopOf
+            if (!original || !controller.resolveContract(original, session.gameVersion)) {
+                return
+            }
+            session.contractId = original
+            session.challengeContexts = {}
+            controller.challengeService.startContract(session)
+            log(LogLevel.INFO, `session ${session.Id} of co-op contract ${coop.Metadata.Id} counts for ${original}`, TAG)
+        })
+        next()
     })
 
     override(multiplayerRouter, "post", "/RegisterToMode", async (req, res) => {
