@@ -13,8 +13,6 @@
 
 const { menuSystemDatabase } = require("@peacockproject/core/menus/menuSystem")
 const { menuDataRouter } = require("@peacockproject/core/menuData")
-const fs = require("fs")
-const path = require("path")
 const { configs } = require("@peacockproject/core/configSwizzleManager")
 const { multiplayerRouter } = require("@peacockproject/core/multiplayer/multiplayerService")
 const { multiplayerMenuDataRouter } = require("@peacockproject/core/multiplayer/multiplayerMenuData")
@@ -287,26 +285,6 @@ function knownContractIds(controller) {
     return [...ids].filter((id) => flipId(id))
 }
 
-function exportCoopContracts(controller, dir) {
-    fs.mkdirSync(dir, { recursive: true })
-    let written = 0
-    for (const id of knownContractIds(controller)) {
-        const original = controller.resolveContract(id, "h3")
-        if (!canCoop(original)) {
-            continue
-        }
-        const contract = coopContract(original)
-        fs.writeFileSync(path.join(dir, `${contract.Metadata.Id}.contract.json`), JSON.stringify(contract, null, "\t"))
-        written++
-        // What the game will be served for the co-op id must be this.
-        const served = controller.resolveContract(contract.Metadata.Id, "h3")
-        if (served?.Metadata?.Id !== contract.Metadata.Id || served?.Metadata?.H3CoopOf !== id) {
-            log(LogLevel.WARN, `co-op contract ${contract.Metadata.Id} of ${id} does not resolve`, TAG)
-        }
-    }
-    log(LogLevel.INFO, `exported ${written} co-op contracts to ${dir}`, TAG)
-}
-
 function presetsFor(gameMode) {
     return configs.MultiplayerPresets.filter((p) => p.GameMode === gameMode)
 }
@@ -365,15 +343,6 @@ module.exports = function h3coop(controller) {
         }
         next()
     })
-
-    // H3COOP_EXPORT=<dir>: write the co-op contract of every contract listed
-    // in a location (and every elusive target) there, as .contract.json files
-    // for the h3coop mod: a joining game looks contracts up in its own files.
-    // Only the copy mods/gen-coop-missions.sh marks with H3COOP_EXPORTER
-    // does, not a deployed mod's.
-    if (process.env.H3COOP_EXPORT && typeof H3COOP_EXPORTER !== "undefined") {
-        require("timers").setTimeout(() => exportCoopContracts(controller, process.env.H3COOP_EXPORT), 5000)
-    }
 
     // The same contract without the mod's brick, to tell whether a joining
     // game rejects the match because of the brick. It is listed second.

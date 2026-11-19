@@ -2,7 +2,7 @@
 # Zips the h3coop mod into ../out/h3coop.zip for `h3mod install`: the mod
 # folder (content, manifest), the Peacock plugin (peacockPlugins) and the
 # ZHMModSDK mods from ../out (sdkMods: CoopProbe.dll, coop/CoopCore.dll; build
-# them with zhm/build.sh). Run gen-coop-missions.sh first for the contracts.
+# them with zhm/build.sh).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(dirname "$here")"
@@ -11,10 +11,6 @@ zip="$root/out/h3coop.zip"
 for f in "$root/out/CoopProbe.dll" "$root/out/CoopCore.dll"; do
     [ -f "$f" ] || { echo "missing $f: run zhm/build.sh" >&2; exit 1; }
 done
-if ! ls "$here/h3coop/content/chunk0/"*-*-*-*-*.contract.json >/dev/null 2>&1; then
-    echo "no co-op contracts: run mods/gen-coop-missions.sh" >&2
-    exit 1
-fi
 
 mkdir -p "$root/out"
 rm -f "$zip"

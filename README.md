@@ -17,9 +17,8 @@ ship two-player bricks. h3coop gets two players into one session on other maps.
   - logs multiplayer requests (tag `h3coop`)
 - `mods/h3coop`: the h3coop mod, everything a player installs, as one h3mod
   package (`out/h3coop.zip`, made by `mods/pack.sh`):
-  - a brick with a second Hitman for every scene and the co-op contract of
-    every mission (`mods/gen-coop-missions.sh` writes them from Peacock;
-    `docs/missions.md`)
+  - a brick with a second Hitman for every scene (`docs/missions.md`; the
+    co-op contracts themselves are made by the plugin)
   - the co-op Final Test's brick and contract (a joining game looks
     contracts up in its own files)
   - the Peacock plugin (`peacockPlugins`: Peacock runs it from the deployed
@@ -60,7 +59,7 @@ LAN/WireGuard (`steam_settings/custom_broadcasts.txt`), Peacock is the server.
 Both players: `h3mod install out/h3coop.zip` (or `--replace` to update),
 `h3mod deploy`, Peacock restarted; FirstPerson off (its camera follows the
 wrong Hitman in co-op). Making the package: `zhm/build.sh`,
-`mods/gen-coop-missions.sh`, `mods/pack.sh`. While developing, `zhm/build.sh`
+`mods/pack.sh`. While developing, `zhm/build.sh`
 also copies CoopCore straight into the running game.
 
 Any mission (`docs/missions.md`, not tested yet): host picks a mission,
