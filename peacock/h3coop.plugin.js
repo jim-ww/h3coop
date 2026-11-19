@@ -331,6 +331,23 @@ module.exports = function h3coop(controller) {
         }
     })
 
+    // The multiplayer planning page's loadout slots ask for their items with
+    // the slot number glued to the name and no slot id
+    // ("slotid=&slotname=concealedweapon2"); Peacock picks the slot type from
+    // the id, so it listed nothing.
+    override(menuDataRouter, "get", "/stashpoint", (req, res, next) => {
+        const slot = /^([a-z_]+?)(\d+)$/i.exec(req.query?.slotname ?? "")
+        if (!req.query?.slotid && slot) {
+            const url = new URL(req.url, "http://localhost")
+            url.searchParams.set("slotid", slot[2])
+            req.url = url.pathname + url.search
+            try {
+                req.query.slotid = slot[2]
+            } catch {}
+        }
+        next()
+    })
+
     // The planning page learns its contract's co-op id.
     override(menuDataRouter, "get", "/Planning", (req, res, next) => {
         const json = res.json.bind(res)
