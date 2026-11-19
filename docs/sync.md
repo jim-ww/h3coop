@@ -23,7 +23,7 @@ Legend: ok, broken, ? (not tested yet).
 | interact (doors, objects) | partly | prompts work; doors open, close and swing the same way on both (host-authoritative, `Doors.cpp`); lock state: host-authoritative since 2026-11-18, not tested live |
 | hide in containers | ok | each player hides and gets out on both screens; the other player's stray get-out prompt is refused |
 | disguise | built, not tested | `ZHeroOutfitModifier`'s pins changed the outfit of their template hero (the scene's one Hitman); they now act on the pin actor's Hitman (`Actions.cpp`). Its "outfit changed" timer still goes to the local hero state |
-| melee: subdue, kill | broken | |
+| melee: subdue, kill | built, not tested | victims picked with each Hitman's own camera; NPC-started close combat sent to the player it is against (`Melee.cpp`, replication.md "Melee") |
 | drag, dump bodies | ? | |
 | throw items | ? | |
 | client dies, gets arrested | ? | |

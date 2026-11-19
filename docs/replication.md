@@ -255,7 +255,7 @@ The item model and the plan (host owns every item change) are in
 `docs/items.md`; items wait for the multi-hero AI, since pickups and drops
 involve NPCs (illegal items, witnesses).
 
-## Melee (findings 2026-11-19, nothing built yet)
+## Melee (built 2026-11-19 in `Melee.cpp`, not tested live)
 
 Movement modes: each frame `0x1402EB2E0` asks the 37 modes at `ZHitman5+0xAA8`
 in order whether they want to start (vf6) and whether the current one can be
@@ -272,11 +272,12 @@ victim comes from a per-Hitman struct at `ZHitman5+0xE90` (0xE0 bytes; victim
 `IRenderDestinationEntity::GetSource`, slot 5): this machine's own camera. So
 the host's copy of the client's Hitman picks victims from the host's view.
 Each Hitman's own camera is `TEntityRef<ZHM5MainCamera>` at `ZHitman5+0x13A8`
-(`+0x780` on the camera: controlled here). Planned fix: while a remote
-Hitman's update runs, the camera lookup returns a stand-in whose `GetSource`
-gives that Hitman's camera ref (other slots forwarded to the real one).
-Other callers to check: `ZHM5MovementLocomotion` vf26, `0x1406D2910`,
-`ZHM5MovementHideInCloset` vf10.
+(`+0x780` on the camera: controlled here). `Melee.cpp`: while those two run
+for a Hitman controlled elsewhere, the camera lookup returns a stand-in whose
+`GetSource` gives that Hitman's camera ref (other slots forwarded to the real
+one by small thunks). Other callers left as they are: `ZHM5MovementLocomotion`
+vf26, `0x1406D2910`, `ZHM5MovementHideInCloset` vf10 (walking already stays
+in sync).
 
 NPC-started close combat: the AI posts `(actor {ref, ZActor*}, type)` into the
 Hitman's close combat queue, `0x1403FB0D0 (consumer, actor*, type)`; consumer
@@ -284,13 +285,18 @@ Hitman's close combat queue, `0x1403FB0D0 (consumer, actor*, type)`; consumer
 `+0x30` (actor ref, `+0x38` actor, `+0x44` type, `+0x78` done). `ZHitman5`
 vf34 posts type 0x1A; `ZHM5MovementCloseCombat` vf6 starts when the queue has
 an event. Only the host runs AI, so the client's own Hitman never gets one
-(no prompts). Planned fix: the host forwards accepted events for a remote
-Hitman (actor by entity key) to its owner, who posts them on its Hitman; the
-client's button input then reaches the host's copy, which resolves the fight.
+(no prompts). `Melee.cpp`: the host sends each event taken for another
+player's Hitman (message 6: slot, the actor's entity key, type; repeats of
+the same event at most every 0.5 s); that player posts it on its own
+Hitman's queue (the actor found by key among the active actors). Their
+button input then reaches the host's copy, which resolves the fight.
 
-Throws: `ZThrowTargetGeneric` vf23 judges a throw target against the local
-Hitman (inlined GUID loop), so a remote Hitman's throw is checked against the
-wrong one. Distractions (shots, drops, throws) not traced yet.
+Throws: NPC targets (`ZThrowTargetNPC` vf23) only check the NPC.
+`ZThrowTargetGeneric` vf23 (level throw targets) judges against the local
+Hitman (inlined GUID loop), so a remote Hitman's throw at one is checked
+against the wrong Hitman; its caller is not found yet. A throw on the host
+also needs the item in the host's copy of the thrower's hand (Items, open).
+Distractions (shots, drops, throws) not traced yet.
 
 The local player's prompt pass `0x1403477F0` (prompt builders `0x140470F90`,
 `0x1404718B0`, `0x140472350` melee prompts, `0x140472820`, then
