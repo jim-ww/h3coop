@@ -8,6 +8,7 @@
 #include "Doors.h"
 #include "Focus.h"
 #include "Heroes.h"
+#include "Loadout.h"
 #include "Items.h"
 #include "Net.h"
 #include "LobbyJoin.h"
@@ -86,6 +87,7 @@ COOP_EXPORT void CoopCore_Load(const CoopHost* p_Host) {
     HitmanUpdate::Install();
     Actions::Install();
     Items::Install();
+    Loadout::Install();
     Doors::Install();
     Focus::Install();
     Heroes::Install();
