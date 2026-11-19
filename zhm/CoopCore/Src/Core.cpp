@@ -69,6 +69,45 @@ namespace {
             Log("[CoopProbe] moved the local Hitman out of its spawn cover");
         }
     }
+
+    // The co-op brick's Hitman (Knight's character, CoopMissions mod) starts
+    // at its scene's origin, as one brick serves every scene and players can
+    // start at any of a mission's entrances: for the first seconds of each of
+    // its Hitmen, every machine puts it a metre right of the other Hitman,
+    // facing the same way. Hitmen that start close (the sniper maps' own
+    // spawns) stay where they are.
+    constexpr uint32_t c_SecondHeroData1 = 0xA6E8CD0E; // a6e8cd0e-e991-...
+    constexpr float c_PlaceWindow = 3.f;
+    constexpr float c_PlaceDistance = 3.f;
+    void* g_PlacedHitman = nullptr;
+    float g_SincePlaced = 0.f;
+
+    void PlaceSecondHitman(float p_Seconds) {
+        int s_Second = -1, s_Anchor = -1;
+        for (int i = 0; i < 4; ++i) {
+            if (!Players::Hitman(i)) {
+                continue;
+            }
+            if (Players::CharacterIs(i, c_SecondHeroData1) && s_Second < 0) {
+                s_Second = i;
+            }
+            else if (s_Anchor < 0) {
+                s_Anchor = i;
+            }
+        }
+        void* s_Hitman = s_Second >= 0 ? Players::Hitman(s_Second) : nullptr;
+        if (s_Hitman != g_PlacedHitman) {
+            g_PlacedHitman = s_Hitman;
+            g_SincePlaced = 0.f;
+        }
+        if (!s_Hitman || s_Anchor < 0 || g_SincePlaced > c_PlaceWindow) {
+            return;
+        }
+        g_SincePlaced += p_Seconds;
+        if (Players::Distance(s_Second, s_Anchor) > c_PlaceDistance && Players::PlaceBeside(s_Second, s_Anchor, 1.f)) {
+            Log("[CoopProbe] put the second Hitman (slot {}) beside slot {}", s_Second, s_Anchor);
+        }
+    }
 }
 
 #define COOP_EXPORT extern "C" __declspec(dllexport)
@@ -121,6 +160,7 @@ COOP_EXPORT void CoopCore_Frame(float p_Seconds) {
     LobbyJoin::Update(s_Refresh);
     Commands::Update(p_Seconds);
     LeaveSpawnCover(p_Seconds);
+    PlaceSecondHitman(p_Seconds);
     Net::Update();
     Items::Update();
     Doors::Update();
@@ -190,7 +230,19 @@ COOP_EXPORT void CoopCore_DrawUI(bool p_HasFocus) {
 
             for (const auto& s_Lobby : s_Lobbies) {
                 ImGui::PushID(static_cast<int>(s_Lobby.m_LobbyId));
-                ImGui::Text("%s (lobby %llu)", s_Lobby.m_OwnerName.c_str(), static_cast<unsigned long long>(s_Lobby.m_LobbyId));
+                if (s_Lobby.m_Mission.empty()) {
+                    ImGui::Text("%s (lobby %llu)", s_Lobby.m_OwnerName.c_str(), static_cast<unsigned long long>(s_Lobby.m_LobbyId));
+                }
+                else {
+                    ImGui::Text("%s: %s", s_Lobby.m_OwnerName.c_str(), s_Lobby.m_Mission.c_str());
+                }
+                if (ImGui::IsItemHovered() && !s_Lobby.m_Data.empty()) {
+                    ImGui::BeginTooltip();
+                    for (const auto& [s_Key, s_Value] : s_Lobby.m_Data) {
+                        ImGui::Text("%s = %s", s_Key.c_str(), s_Value.c_str());
+                    }
+                    ImGui::EndTooltip();
+                }
                 ImGui::SameLine();
 
                 if (ImGui::Button("Join")) {

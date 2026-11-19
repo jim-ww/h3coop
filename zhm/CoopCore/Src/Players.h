@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -38,4 +39,15 @@ namespace Players {
     // Puts player slot N's Hitman at a world position, keeping its rotation,
     // through its m_mTransform property.
     bool Move(int p_Slot, float p_X, float p_Y, float p_Z);
+
+    // Whether slot N's player plays the character with this id's first
+    // 32 bits (its ZGuid data1).
+    bool CharacterIs(int p_Slot, uint32_t p_Data1);
+
+    // Distance between two slots' Hitmen, or a negative number.
+    float Distance(int p_Slot, int p_Other);
+
+    // Puts slot N's Hitman p_Right metres to the right of p_Anchor's, facing
+    // the same way.
+    bool PlaceBeside(int p_Slot, int p_Anchor, float p_Right);
 }

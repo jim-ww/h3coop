@@ -6,6 +6,7 @@
 
 #include <Windows.h>
 
+#include <cctype>
 #include <mutex>
 
 namespace {
@@ -25,6 +26,9 @@ namespace {
     using GetLobbyByIndex_t = uint64_t(__cdecl*)(void* p_Self, int p_Index);
     using GetLobbyOwner_t = uint64_t(__cdecl*)(void* p_Self, uint64_t p_Lobby);
     using GetFriendPersonaName_t = const char*(__cdecl*)(void* p_Self, uint64_t p_SteamId);
+    using GetLobbyDataCount_t = int(__cdecl*)(void* p_Self, uint64_t p_Lobby);
+    using GetLobbyDataByIndex_t = bool(__cdecl*)(void* p_Self, uint64_t p_Lobby, int p_Index, char* p_Key, int p_KeySize, char* p_Value,
+                                                 int p_ValueSize);
 
     constexpr int c_DistanceWorldwide = 3;
     constexpr int c_MaxLobbies = 50;
@@ -116,7 +120,28 @@ void LobbyJoin::Update(bool p_Refresh) {
         }
 
         const char* s_Name = s_GetName(s_Friends, s_Owner);
-        s_Lobbies.push_back({ s_Lobby, s_Owner, s_Name ? s_Name : "" });
+        Lobby s_Entry { s_Lobby, s_Owner, s_Name ? s_Name : "", {}, {} };
+        const auto s_GetDataCount = SteamApi<GetLobbyDataCount_t>("SteamAPI_ISteamMatchmaking_GetLobbyDataCount");
+        const auto s_GetData = SteamApi<GetLobbyDataByIndex_t>("SteamAPI_ISteamMatchmaking_GetLobbyDataByIndex");
+        const int s_Count = s_GetDataCount && s_GetData ? s_GetDataCount(s_Matchmaking, s_Lobby) : 0;
+        for (int j = 0; j < s_Count && j < 64; ++j) {
+            char s_Key[256] = {}, s_Value[1024] = {};
+            if (!s_GetData(s_Matchmaking, s_Lobby, j, s_Key, sizeof(s_Key), s_Value, sizeof(s_Value))) {
+                continue;
+            }
+            std::string s_Lower = s_Key;
+            for (char& c : s_Lower) {
+                c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+            }
+            if (s_Entry.m_Mission.empty() && *s_Value &&
+                (s_Lower.find("contract") != std::string::npos || s_Lower.find("mission") != std::string::npos ||
+                 s_Lower.find("title") != std::string::npos || s_Lower.find("location") != std::string::npos ||
+                 s_Lower.find("scene") != std::string::npos)) {
+                s_Entry.m_Mission = s_Value;
+            }
+            s_Entry.m_Data.emplace_back(s_Key, s_Value);
+        }
+        s_Lobbies.push_back(std::move(s_Entry));
     }
 
     std::lock_guard s_Lock(g_LobbiesMutex);

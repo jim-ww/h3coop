@@ -9,6 +9,7 @@
 
 #include <Windows.h>
 
+#include <cmath>
 #include <cstdio>
 
 namespace {
@@ -188,6 +189,54 @@ bool Players::Move(int p_Slot, float p_X, float p_Y, float p_Z) {
     auto s_Transform = s_Spatial->GetObjectToWorldMatrix().ToMatrix43();
     s_Transform.Trans = { p_X, p_Y, p_Z };
     return s_Hitman.SetProperty("m_mTransform", s_Transform);
+}
+
+bool Players::CharacterIs(int p_Slot, uint32_t p_Data1) {
+    __try {
+        return Globals::PlayerRegistry && p_Slot >= 0 && p_Slot < 4 &&
+               Globals::PlayerRegistry->m_aPlayerData[p_Slot].m_Controller.m_SelectedCharacterId.data1 == p_Data1;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+namespace {
+    bool WorldMatrix(int p_Slot, SMatrix& p_Out) {
+        __try {
+            const auto* s_Spatial = static_cast<ZSpatialEntity*>(Players::Spatial(p_Slot));
+            if (!s_Spatial) {
+                return false;
+            }
+            p_Out = s_Spatial->GetObjectToWorldMatrix();
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            return false;
+        }
+    }
+}
+
+float Players::Distance(int p_Slot, int p_Other) {
+    SMatrix s_A, s_B;
+    if (!WorldMatrix(p_Slot, s_A) || !WorldMatrix(p_Other, s_B)) {
+        return -1.f;
+    }
+    const float s_X = s_A.Trans.x - s_B.Trans.x, s_Y = s_A.Trans.y - s_B.Trans.y, s_Z = s_A.Trans.z - s_B.Trans.z;
+    return std::sqrt(s_X * s_X + s_Y * s_Y + s_Z * s_Z);
+}
+
+bool Players::PlaceBeside(int p_Slot, int p_Anchor, float p_Right) {
+    SMatrix s_Anchor;
+    if (!Globals::PlayerRegistry || p_Slot < 0 || p_Slot >= 4 || !Entity(p_Slot) || !WorldMatrix(p_Anchor, s_Anchor)) {
+        return false;
+    }
+    // Right is the matrix's X axis.
+    s_Anchor.Trans.x += s_Anchor.XAxis.x * p_Right;
+    s_Anchor.Trans.y += s_Anchor.XAxis.y * p_Right;
+    s_Anchor.Trans.z += s_Anchor.XAxis.z * p_Right;
+    auto& s_Hitman = Globals::PlayerRegistry->m_aPlayerData[p_Slot].m_Controller.m_HitmanEntity;
+    return s_Hitman.SetProperty("m_mTransform", s_Anchor.ToMatrix43());
 }
 
 namespace {

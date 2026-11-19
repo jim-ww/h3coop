@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct CoopHost;
@@ -15,6 +16,11 @@ namespace LobbyJoin {
         uint64_t m_LobbyId;
         uint64_t m_OwnerId;
         std::string m_OwnerName;
+        // The lobby's data as the host's game set it, and what of it names
+        // the mission (a key mentioning contract, mission, title, location or
+        // scene), if any.
+        std::vector<std::pair<std::string, std::string>> m_Data;
+        std::string m_Mission;
     };
 
     // Where the game's callback comes from: CoopProbe catches it at startup.
