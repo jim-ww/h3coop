@@ -1,0 +1,20 @@
+{
+	"version": "0.1.0",
+	"id": "h3coop.CoopMissions",
+	"name": "Co-op: every mission",
+	"authors": [
+		"h3coop"
+	],
+	"frameworkVersion": "2.33.27",
+	"description": "A second Hitman for co-op in any mission (a brick that only loads in a co-op contract's multiplayer mode), and the co-op contract of every mission, which a joining game looks up locally. The contracts are made by gen-coop-missions.sh from Peacock.",
+	"contentFolders": [
+		"content"
+	],
+	"packagedefinition": [
+		{
+			"type": "entity",
+			"partition": "super",
+			"path": "[assembly:/_pro/scenes/h3coop/h3coop_second_hitman.brick].entitytype"
+		}
+	]
+}

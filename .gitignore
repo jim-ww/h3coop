@@ -4,3 +4,4 @@ out/
 .re/
 .re-src/
 *.lock
+mods/CoopMissions/content/chunk0/*.contract.json
