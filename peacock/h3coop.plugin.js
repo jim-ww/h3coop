@@ -21,6 +21,7 @@ const { generateUserCentric } = require("@peacockproject/core/contracts/dataGen"
 const { getUserData } = require("@peacockproject/core/databaseHandler")
 const { enqueuePushMessage, getSession } = require("@peacockproject/core/eventHandler")
 const { contractRoutingRouter } = require("@peacockproject/core/contracts/contractRouting")
+const { getModernStashData } = require("@peacockproject/core/menus/stashpoints")
 const { hitsCategoryService } = require("@peacockproject/core/contracts/hitsCategoryService")
 const { log, LogLevel } = require("@peacockproject/core/loggingInterop")
 const { randomUUID } = require("crypto")
@@ -340,17 +341,19 @@ module.exports = function h3coop(controller) {
 
     // The multiplayer planning page's loadout slots ask for their items with
     // the slot number glued to the name and no slot id
-    // ("slotid=&slotname=concealedweapon2"); Peacock picks the slot type from
-    // the id, so it listed nothing.
+    // ("slotid=&slotname=concealedweapon2"). Peacock picks the slot type from
+    // the id and the game equips a picked item into the SlotId of the answer,
+    // so the list was empty and picks went nowhere. Answered here as Peacock
+    // would (H3: no template) with the slot id from the name.
     override(menuDataRouter, "get", "/stashpoint", (req, res, next) => {
         const slot = /^([a-z_]+?)(\d+)$/i.exec(req.query?.slotname ?? "")
-        if (!req.query?.slotid && slot) {
-            req.url = req.url.replace(/([?&]slotid=)(?=&|$)/, `$1${slot[2]}`)
-            try {
-                req.query.slotid = slot[2]
-            } catch {}
+        if (req.gameVersion !== "h3" || req.query?.slotid || !slot) {
+            return next()
         }
-        next()
+        res.json({
+            template: null,
+            data: getModernStashData({ ...req.query, slotid: slot[2] }, req.jwt.unique_name, req.gameVersion),
+        })
     })
 
     // The planning page learns its contract's co-op id.
