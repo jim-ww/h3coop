@@ -338,9 +338,7 @@ module.exports = function h3coop(controller) {
     override(menuDataRouter, "get", "/stashpoint", (req, res, next) => {
         const slot = /^([a-z_]+?)(\d+)$/i.exec(req.query?.slotname ?? "")
         if (!req.query?.slotid && slot) {
-            const url = new URL(req.url, "http://localhost")
-            url.searchParams.set("slotid", slot[2])
-            req.url = url.pathname + url.search
+            req.url = req.url.replace(/([?&]slotid=)(?=&|$)/, `$1${slot[2]}`)
             try {
                 req.query.slotid = slot[2]
             } catch {}
