@@ -5,8 +5,9 @@ How a normal mission becomes a co-op match, and what is still open. Built
 
 ## Flow
 
-1. Both players: the `CoopMissions` mod deployed, the h3coop Peacock plugin
-   loaded, CoopProbe/CoopCore installed.
+1. Both players: the h3coop mod (`out/h3coop.zip`) installed and deployed
+   with h3mod, which brings the Peacock plugin and CoopProbe/CoopCore too;
+   Peacock restarted.
 2. Host: pick any mission in the game's own menus. Its planning page has a
    **Play co-op** button (after Play), which opens the multiplayer planning
    page of that mission's co-op contract. "Invite player" there creates the
@@ -43,7 +44,7 @@ How a normal mission becomes a co-op match, and what is still open. Built
   links to page `planning_multiplayer` (as the game's own "go to planning"
   action does when the engine mode is multiplayer).
 
-## The mod (`mods/CoopMissions`)
+## The mod (`mods/h3coop`)
 
 - `h3coop_second_hitman.brick`: Knight's Hitman and its hero spawn at the
   scene's origin, nothing else, so one brick serves every scene. CoopCore

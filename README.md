@@ -15,15 +15,17 @@ ship two-player bricks. h3coop gets two players into one session on other maps.
   - a co-op version of every contract and a "Play co-op" button on the
     planning page (`docs/missions.md`)
   - logs multiplayer requests (tag `h3coop`)
-- `mods/CoopMissions`: h3mod/SMF mod for co-op in any mission
-  (`docs/missions.md`): one brick with a second Hitman for every scene, and
-  the co-op contract of every mission (`mods/gen-coop-missions.sh` writes
-  them from Peacock)
-- `mods/CoopFinalTest`: h3mod/SMF mod
-  - brick with a second Hitman (Knight's character id) and its spawn, loaded
-    only in the contract's multiplayer mode
-  - the co-op contract itself: a joining game looks it up in its own files
-  - `mods/pack.sh` zips mods into `out/` for `h3mod install`
+- `mods/h3coop`: the h3coop mod, everything a player installs, as one h3mod
+  package (`out/h3coop.zip`, made by `mods/pack.sh`):
+  - a brick with a second Hitman for every scene and the co-op contract of
+    every mission (`mods/gen-coop-missions.sh` writes them from Peacock;
+    `docs/missions.md`)
+  - the co-op Final Test's brick and contract (a joining game looks
+    contracts up in its own files)
+  - the Peacock plugin (`peacockPlugins`: Peacock runs it from the deployed
+    mod)
+  - CoopProbe and CoopCore (`sdkMods`: h3mod copies them into `Retail/mods`
+    and enables CoopProbe)
 - `zhm/CoopProbe`: ZHMModSDK plugin, stays loaded
   - replaces broken co-op planning data the game builds from freed objects
   - catches the game's lobby join callback at startup
@@ -55,15 +57,19 @@ LAN/WireGuard (`steam_settings/custom_broadcasts.txt`), Peacock is the server.
 
 ## Playing a test
 
+Both players: `h3mod install out/h3coop.zip` (or `--replace` to update),
+`h3mod deploy`, Peacock restarted; FirstPerson off (its camera follows the
+wrong Hitman in co-op). Making the package: `zhm/build.sh`,
+`mods/gen-coop-missions.sh`, `mods/pack.sh`. While developing, `zhm/build.sh`
+also copies CoopCore straight into the running game.
+
 Any mission (`docs/missions.md`, not tested yet): host picks a mission,
 **Play co-op** on its planning page, "Invite player"; joiner uses the SDK
-menu's "Co-op: join a lobby". Both need `CoopMissions` deployed.
+menu's "Co-op: join a lobby".
 
 The co-op Final Test:
 
-1. Both players: `CoopFinalTest` deployed, `CoopProbe.dll` in `Retail/mods`
-   and `CoopCore.dll` in `Retail/mods/coop`,
-   FirstPerson off (its camera follows the wrong Hitman in co-op).
+1. Both players: the h3coop mod deployed.
 2. Host: sniper page → first "The Final Test" after the sniper maps →
    multiplayer → "Invite player".
 3. Joiner: SDK menu → "Co-op: join a lobby" → Join.
