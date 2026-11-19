@@ -6,7 +6,7 @@
 // - matchmaking by game mode (RegisterToMode), which Peacock lacks: players
 //   looking for the same mode are paired, the first one hosts
 // - adds a co-op Final Test to the sniper page: The Final Test with a
-//   second Hitman (the CoopFinalTest mod) in its multiplayer mode
+//   second Hitman (the h3coop mod's brick) in its multiplayer mode
 // - logs every multiplayer request and response, to map the co-op flow
 // - a co-op version of every contract, and a "Play co-op" button on the
 //   planning page that opens its multiplayer planning (see coopContract)
@@ -32,7 +32,7 @@ const SNIPER_PAGE = "menusystem/pages/gamemodes/gamemodesniper_page.json"
 const SNIPER_PAGE_JSON = {"id":"gamemodesniper_root","controller":"list","children":[{"controller":"category","id":"category_controller","view":"menu3.containers.ScrollingTabsContainer","direction":"horizontal","data":{"direction":"horizontal","topnavigation":{"title":"$loc UI_MENU_PAGE_HUB_GAMEMODES","icon":"mission"}},"children":[{"view":"menu3.basic.CategoryElement","controller":"categoryitem","data":{"title":"$loc UI_SNIPER_CHALLENGE_TITLE","icon":"sniperrifle"},"children":[{"controller":"container","id":"statusline_container","view":"menu3.containers.ListContainer","direction":"horizontal","data":{"direction":"horizontal"},"row":4.92,"col":0,"selectable":false,"pressable":false,"children":[]},{"id":"hitscategory_container","controller":"context","view":"menu3.containers.SimpleButtonTileScrollingListContainer","row":4.25,"nrows":0.5,"ncols":10,"direction":"horizontal","data":{"direction":"horizontal","scrollbarspaceoffset":-440},"children":{"$each $.data.Data.Hits":{"$datacontext":{"in":"$.","datavalues":{"Contract":"$.UserCentricContract.Contract","ResourceAvailability":"$availabilityofusercentriccontract $.UserCentricContract","ShowFlatWarning":{"$and":["$isvractive","$not $isvrsupportedincontract $.UserCentricContract.Contract"]},"ShowVRIcon":{"$and":["$isvractive","$isvrsupportedincontract $.UserCentricContract.Contract"]},"ShowNoVRIcon":{"$and":["$isvractive","$not $isvrsupportedincontract $.UserCentricContract.Contract"]}},"do":{"id":"$formatstring {$.UserCentricContract.Contract.Metadata.Title}_button","view":"menu3.basic.SimpleButtonTile","controller":"contextitem","nrows":0.5,"ncols":2,"data":{"title":"$loc $formatstring UI_{$.UserCentricContract.Contract.Metadata.Location}_CITY","header":"$loc $.UserCentricContract.Contract.Metadata.Title","_icon":{"$include":{"$path":"menusystem/elements/contract/data/contract_icon.json"}},"availability":"$.ResourceAvailability.Availability"},"actions":{"select":{"replace-children":{"target":"statusline_container","children":{"$include":{"$path":"menusystem/elements/contract/data/contract_statusline.json"}}},"call":{"onmenuframe":true,"method":"setBackground","args":{"$include":{"$path":"menusystem/elements/contract/data/contract_backgroundimage.json"}}}},"deselect":{"replace-children":{"target":"statusline_container","children":[]}},"accept":{"$if":{"$condition":{"$include":{"$path":"menusystem/data/issnipermultiplayeravailable.json"}},"$then":{"$if $not $eq($.ResourceAvailability.State,available)":{"$then":{"$include":{"$path":"menusystem/actions/availability/not_available_action.json"}}}},"$else":{"$include":{"$path":"menusystem/elements/contract/actions/contract_gotoplanning.json"}}}}},"children":[{"id":"sub_list","controller":"list","view":"menu3.containers.ScrollingListContainer","nrows":0.5,"ncols":10,"direction":"horizontal","data":{"direction":"horizontal","scrollbarspaceoffset":-440},"children":[{"$datacontext":{"in":"$.","datavalues":{"Contract":"$.Contract","ResourceAvailability":"$.ResourceAvailability","EngineMode":"$.Contract.Metadata.Enginemodes[0]"},"do":{"$include":{"$path":"menusystem/pages/gamemodes/contentsniper/button_contractmode.json"}}}},{"$datacontext":{"in":"$.","datavalues":{"Contract":"$.Contract","ResourceAvailability":"$.ResourceAvailability","EngineMode":"$.Contract.Metadata.Enginemodes[1]"},"do":{"$include":{"$path":"menusystem/pages/gamemodes/contentsniper/button_contractmode.json"}}}}]}]}}}}}]}]}]}
 
 // A sniper-type contract, since that is the type whose co-op flow works. The
-// CoopFinalTest mod ships a copy (h3coop_final_test.contract.json) because a
+// h3coop mod ships a copy (h3coop_final_test.contract.json) because a
 // joining game looks the contract up in its own files; keep both the same. Its
 // title and description are The Final Test's localization keys: the game's
 // rich presence code crashes on contract titles that are not keys. It keeps
@@ -352,7 +352,9 @@ module.exports = function h3coop(controller) {
     // H3COOP_EXPORT=<dir>: write the co-op contract of every contract listed
     // in a location (and every elusive target) there, as .contract.json files
     // for the h3coop mod: a joining game looks contracts up in its own files.
-    if (process.env.H3COOP_EXPORT) {
+    // Only the copy mods/gen-coop-missions.sh marks with H3COOP_EXPORTER
+    // does, not a deployed mod's.
+    if (process.env.H3COOP_EXPORT && typeof H3COOP_EXPORTER !== "undefined") {
         require("timers").setTimeout(() => exportCoopContracts(controller, process.env.H3COOP_EXPORT), 5000)
     }
 
