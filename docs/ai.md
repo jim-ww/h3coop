@@ -71,6 +71,29 @@ of them see their focus.
   field only, identity unchanged), so what it writes to "the hero" (close
   combat's AISET `0x138`, ...) lands on that player.
 
+Live test 2026-11-19: NPCs warned the client, went to arrest it and fought
+it; then:
+
+- after killing the client they shot the host, who had done nothing: their
+  focus moved to the host while they were still in combat (an NPC's alert
+  state is its own conditions, not per player). Fixed: an NPC with an
+  engagement condition on its own node (`AISET_InCombat`, `AISET_InArrest`,
+  `AISET_Arrestor`, `AISET_CloseCombat`, `AISET_StandOffEscalated`,
+  `AISET_Shooting`, `AISET_EscortingOut`, ...; `ZKnowledge+0x10` → +0x10)
+  keeps its focus, dead player or not, until it calms down.
+- an NPC walking to arrest the client glanced at the host a few times: some
+  NPC code outside the swapped steps still finds "the local player"
+  (`Hero_GetPosition_maybe` `0x140159930` has ~18 callers; look-at is not
+  found). Next: `guidcallers on` during an arrest of the client to list the
+  remaining lookups.
+- close combat: the client got no button prompts. The NPC's close combat
+  runs on the host and puts the host's copy of the client's Hitman into
+  `ZHM5MovementCloseCombat`; movement modes are not replicated, so the
+  client's own Hitman never enters it and shows nothing. Needs: the host
+  sends AI-started movement changes of a player's Hitman (mode and its
+  request context: attacker, QTE setup) to that player, who applies them to
+  their own Hitman. The request context's layout has to be read live.
+
 All of it runs only while the level runs (the AI tick's own gate: level
 state `*(*0x1430CBCE8)` above 2 and not 5), so dying, restarting and loading
 run the game's code untouched. The references CoopCore holds on NPCs'
