@@ -128,6 +128,14 @@ COOP_EXPORT void CoopCore_Frame(float p_Seconds) {
     Commands::Update(p_Seconds);
     LeaveSpawnCover(p_Seconds);
     Spawn::Update(p_Seconds);
+    {
+        static int s_LevelState = -2;
+        const int s_State = Players::LevelState();
+        if (s_State != s_LevelState) {
+            Log("[CoopProbe] level state {} (generation {})", s_State, Players::LevelGeneration());
+            s_LevelState = s_State;
+        }
+    }
     Net::Update();
     Items::Update();
     Doors::Update();

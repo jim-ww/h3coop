@@ -64,6 +64,8 @@ namespace {
     // restart keeps the level running but activates the spawns again.
     float g_Running = -1.f;
     std::atomic<bool> g_Activated { false };
+    ULONGLONG g_LastActivation = 0;
+    constexpr ULONGLONG c_BatchGapMs = 2000;
 
     uintptr_t Game() {
         return reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
@@ -82,10 +84,15 @@ namespace {
 
     void __fastcall OnActivate(uintptr_t p_Spawn) {
         {
+            // Spawns fire together at a level start or restart (while it
+            // loads); a batch after a pause is a new level.
             std::lock_guard s_Lock(g_Mutex);
-            if (g_Running > c_PlaceWindow) {
-                g_Spawns.clear(); // a new level or a restart
+            const ULONGLONG s_Now = GetTickCount64();
+            if (s_Now - g_LastActivation > c_BatchGapMs) {
+                g_Spawns.clear();
+                Players::NewLevelGeneration();
             }
+            g_LastActivation = s_Now;
             g_Spawns.insert(p_Spawn);
         }
         g_Activated = true;
@@ -157,10 +164,6 @@ void Spawn::Install() {
 
 void Spawn::Update(float p_Seconds) {
     if (!Players::LevelRunning()) {
-        if (g_Running >= 0.f) {
-            std::lock_guard s_Lock(g_Mutex);
-            g_Spawns.clear();
-        }
         g_Running = -1.f;
         return;
     }

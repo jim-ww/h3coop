@@ -50,6 +50,14 @@ namespace Players {
     // Players of other machines in the session (lobby or level).
     int RemotePlayers();
 
+    // The game's level state (*(*0x1430CBCE8)), or -1.
+    int LevelState();
+
+    // Counts level starts and restarts (a new batch of hero spawns, see
+    // Spawn.cpp); a restart keeps the level state running.
+    unsigned LevelGeneration();
+    void NewLevelGeneration();
+
     // Whether a level is running: the game's level state (*(*0x1430CBCE8))
     // is above 2 and not 5; loading, dying and restarting are outside that.
     bool LevelRunning();

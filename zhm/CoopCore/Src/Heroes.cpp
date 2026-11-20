@@ -197,9 +197,14 @@ namespace {
         if (LevelRunning() && Memory::Read(Game() + c_HitmanSensorFieldRva, s_Level[0]) && s_Level[0]) {
             Memory::Read(s_Level[0], s_Level + 1, sizeof(uintptr_t) * 2);
         }
-        if (memcmp(s_Level, g_Level, sizeof(s_Level)) != 0) {
+        // A restart keeps the level running and its objects at the same
+        // addresses: the hero spawns firing again mark it.
+        static unsigned s_Generation = 0;
+        const unsigned s_Now = Players::LevelGeneration();
+        if (memcmp(s_Level, g_Level, sizeof(s_Level)) != 0 || s_Now != s_Generation) {
             ForgetLevel();
             memcpy(g_Level, s_Level, sizeof(s_Level));
+            s_Generation = s_Now;
         }
         return s_Level[0] && s_Level[1] && s_Level[2] && LevelRunning();
     }
