@@ -15,6 +15,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <atomic>
 #include <mutex>
 #include <set>
 
@@ -59,7 +60,10 @@ namespace {
 
     std::mutex g_Mutex;
     std::set<uintptr_t> g_Spawns; // this level's hero spawns
-    float g_Running = -1.f; // running level time, -1 outside a level
+    // Time since this level's spawns activated, -1 outside a level. A
+    // restart keeps the level running but activates the spawns again.
+    float g_Running = -1.f;
+    std::atomic<bool> g_Activated { false };
 
     uintptr_t Game() {
         return reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
@@ -79,8 +83,12 @@ namespace {
     void __fastcall OnActivate(uintptr_t p_Spawn) {
         {
             std::lock_guard s_Lock(g_Mutex);
+            if (g_Running > c_PlaceWindow) {
+                g_Spawns.clear(); // a new level or a restart
+            }
             g_Spawns.insert(p_Spawn);
         }
+        g_Activated = true;
         g_Activate(p_Spawn);
     }
 
@@ -156,7 +164,7 @@ void Spawn::Update(float p_Seconds) {
         g_Running = -1.f;
         return;
     }
-    if (g_Running < 0.f) {
+    if (g_Running < 0.f || g_Activated.exchange(false)) {
         g_Running = 0.f;
     }
     g_Running += p_Seconds;
@@ -205,4 +213,45 @@ void Spawn::Update(float p_Seconds) {
         PlaceAt(s_Hitman, s_Target);
         Log("[CoopProbe] put slot {}'s Hitman at the entrance ({:.1f} m right)", s_Slot, s_Right);
     }
+}
+
+std::vector<std::string> Spawn::Describe() {
+    std::vector<std::string> s_Lines;
+    char s_Text[256];
+    snprintf(s_Text, sizeof(s_Text), "role %d, level running %d for %.1f s", Role(), Players::LevelRunning(), g_Running);
+    s_Lines.emplace_back(s_Text);
+
+    uint8_t s_Entrance[16] = {};
+    if (Globals::ContractsManager) {
+        memcpy(s_Entrance, &Globals::ContractsManager->m_contractContext.m_EnabledEntranceId, sizeof(s_Entrance));
+    }
+    snprintf(s_Text, sizeof(s_Text), "chosen entrance %02x%02x%02x%02x-...", s_Entrance[3], s_Entrance[2], s_Entrance[1], s_Entrance[0]);
+    s_Lines.emplace_back(s_Text);
+
+    std::lock_guard s_Lock(g_Mutex);
+    for (const uintptr_t s_Spawn : g_Spawns) {
+        uint8_t s_Id[16] = {};
+        uintptr_t s_Spatial = 0;
+        uint8_t s_Flags[2] = {};
+        Memory::Read(s_Spawn + c_SpawnEntrance, s_Id, sizeof(s_Id));
+        Memory::Read(s_Spawn + c_SpawnSpatial, s_Spatial);
+        Memory::Read(s_Spawn + 0x38, s_Flags[0]);
+        Memory::Read(s_Spawn + 0x81, s_Flags[1]);
+        float4 s_At {};
+        __try {
+            if (s_Spatial) {
+                s_At = reinterpret_cast<ZSpatialEntity*>(s_Spatial)->GetObjectToWorldMatrix().Trans;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        snprintf(s_Text, sizeof(s_Text), "spawn %p entrance %02x%02x%02x%02x-...%s mp %d/%d at %.1f %.1f %.1f", reinterpret_cast<void*>(s_Spawn), s_Id[3],
+                 s_Id[2], s_Id[1], s_Id[0], memcmp(s_Id, s_Entrance, 16) ? "" : " (chosen)", s_Flags[0], s_Flags[1], s_At.x, s_At.y, s_At.z);
+        s_Lines.emplace_back(s_Text);
+    }
+    return s_Lines;
+}
+
+void Spawn::PlaceAgain() {
+    g_Activated = true;
 }

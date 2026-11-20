@@ -8,6 +8,7 @@
 #include "Log.h"
 #include "Memory.h"
 #include "Players.h"
+#include "Spawn.h"
 #include "Probe.h"
 #include "Types.h"
 #include "Watch.h"
@@ -909,6 +910,18 @@ namespace {
             char s_Text[64];
             snprintf(s_Text, sizeof(s_Text), "%p", reinterpret_cast<void*>(s_Function));
             p_Out << (s_Function ? s_Text : "error: not found") << "\n";
+            return;
+        }
+
+        if (s_Command == "spawn") {
+            if (s_Expression == "place") {
+                Spawn::PlaceAgain();
+                p_Out << "placing again\n";
+                return;
+            }
+            for (const auto& s_Line : Spawn::Describe()) {
+                p_Out << s_Line << "\n";
+            }
             return;
         }
 
