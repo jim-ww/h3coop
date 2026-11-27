@@ -232,13 +232,13 @@ void HitmanUpdate::Install() {
     const auto s_SetTransform = reinterpret_cast<void*>(s_Game + c_SetTransformRva);
 
     if (MH_CreateHook(s_Update, reinterpret_cast<void*>(&OnUpdate), reinterpret_cast<void**>(&g_Original)) != MH_OK ||
-        MH_EnableHook(s_Update) != MH_OK) {
+        MH_QueueEnableHook(s_Update) != MH_OK) {
         Logger::Warn("[CoopProbe] could not hook the Hitman update");
     }
 
     const auto s_TransformChanged = reinterpret_cast<void*>(s_Game + c_TransformChangedRva);
     if (MH_CreateHook(s_TransformChanged, reinterpret_cast<void*>(&OnTransformChanged), reinterpret_cast<void**>(&g_OriginalTransformChanged)) != MH_OK ||
-        MH_EnableHook(s_TransformChanged) != MH_OK) {
+        MH_QueueEnableHook(s_TransformChanged) != MH_OK) {
         Logger::Warn("[CoopProbe] could not hook the transform change");
     }
 
@@ -247,19 +247,19 @@ void HitmanUpdate::Install() {
              std::tuple { c_PropertyTickRva, reinterpret_cast<void*>(&OnPropertyTick), &g_OriginalPropertyTick },
          }) {
         const auto s_Target = reinterpret_cast<void*>(s_Game + s_Rva);
-        if (MH_CreateHook(s_Target, s_Detour, reinterpret_cast<void**>(s_Original)) != MH_OK || MH_EnableHook(s_Target) != MH_OK) {
+        if (MH_CreateHook(s_Target, s_Detour, reinterpret_cast<void**>(s_Original)) != MH_OK || MH_QueueEnableHook(s_Target) != MH_OK) {
             Logger::Warn("[CoopProbe] could not hook a property replica method");
         }
     }
 
     const auto s_HeroStateRead = reinterpret_cast<void*>(s_Game + c_HeroStateReadRva);
     if (MH_CreateHook(s_HeroStateRead, reinterpret_cast<void*>(&OnHeroStateRead), reinterpret_cast<void**>(&g_OriginalHeroStateRead)) != MH_OK ||
-        MH_EnableHook(s_HeroStateRead) != MH_OK) {
+        MH_QueueEnableHook(s_HeroStateRead) != MH_OK) {
         Logger::Warn("[CoopProbe] could not hook the hero game state read");
     }
 
     if (MH_CreateHook(s_SetTransform, reinterpret_cast<void*>(&OnSetTransform), reinterpret_cast<void**>(&g_OriginalSetTransform)) != MH_OK ||
-        MH_EnableHook(s_SetTransform) != MH_OK) {
+        MH_QueueEnableHook(s_SetTransform) != MH_OK) {
         Logger::Warn("[CoopProbe] could not hook the transform setter");
     }
 }

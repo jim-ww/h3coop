@@ -98,6 +98,12 @@ COOP_EXPORT void CoopCore_Load(const CoopHost* p_Host) {
     Focus::Install();
     Heroes::Install();
 
+    // Enabling hooks suspends every other game thread, render thread
+    // included: the Install functions queue theirs, enabled here at once.
+    if (MH_ApplyQueued() != MH_OK) {
+        Logger::Warn("[CoopProbe] could not enable the hooks");
+    }
+
     Log("[CoopProbe] core loaded");
 }
 

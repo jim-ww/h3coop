@@ -1033,15 +1033,20 @@ void Commands::Update(float p_Seconds) {
     std::ofstream(FilePath(".out"), std::ios::app) << s_Out.str();
 
     // Holds the game's main thread (and with it most of the game) while a
-    // build runs; at most ten minutes.
+    // build runs; at most ten minutes. The main thread owns the game window:
+    // messages other threads send it (the swapchain's among them) are still
+    // handled, posted ones wait until the game runs again.
     if (g_Freeze) {
         g_Freeze = false;
         const auto s_Thaw = FilePath(".thaw");
         DeleteFileA(s_Thaw.c_str());
         Log("[CoopProbe] frozen");
 
-        for (int i = 0; i < 6000 && GetFileAttributesA(s_Thaw.c_str()) == INVALID_FILE_ATTRIBUTES; ++i) {
-            Sleep(100);
+        const ULONGLONG s_End = GetTickCount64() + 10 * 60 * 1000;
+        while (GetTickCount64() < s_End && GetFileAttributesA(s_Thaw.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 100, QS_SENDMESSAGE);
+            MSG s_Message;
+            PeekMessageA(&s_Message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
         }
 
         DeleteFileA(s_Thaw.c_str());

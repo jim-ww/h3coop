@@ -858,7 +858,7 @@ void Items::Install() {
     // first.
     if (const auto s_Address = *reinterpret_cast<void**>(Functions::ZWorldInventory_DestroyItem)) {
         if (MH_CreateHook(s_Address, reinterpret_cast<void*>(&OnDestroy), reinterpret_cast<void**>(&g_Destroy)) != MH_OK ||
-            MH_EnableHook(s_Address) != MH_OK) {
+            MH_QueueEnableHook(s_Address) != MH_OK) {
             Logger::Warn("[CoopProbe] could not hook item destruction");
         }
     }
@@ -876,7 +876,7 @@ void Items::Install() {
              std::tuple { c_ItemTickRva, reinterpret_cast<void*>(&OnItemTick), reinterpret_cast<void**>(&g_ItemTick) },
          }) {
         const auto s_Target = reinterpret_cast<void*>(s_Game + s_Rva);
-        if (MH_CreateHook(s_Target, s_Detour, s_Original) != MH_OK || MH_EnableHook(s_Target) != MH_OK) {
+        if (MH_CreateHook(s_Target, s_Detour, s_Original) != MH_OK || MH_QueueEnableHook(s_Target) != MH_OK) {
             Logger::Warn("[CoopProbe] could not hook item function {:#x}", s_Rva);
         }
     }

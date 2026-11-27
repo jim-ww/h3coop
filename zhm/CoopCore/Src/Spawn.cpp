@@ -157,7 +157,7 @@ namespace {
 void Spawn::Install() {
     const auto s_Target = reinterpret_cast<void*>(Game() + c_SpawnActivateRva);
     if (MH_CreateHook(s_Target, reinterpret_cast<void*>(&OnActivate), reinterpret_cast<void**>(&g_Activate)) != MH_OK ||
-        MH_EnableHook(s_Target) != MH_OK) {
+        MH_QueueEnableHook(s_Target) != MH_OK) {
         Logger::Warn("[CoopProbe] could not hook hero spawns");
     }
 }

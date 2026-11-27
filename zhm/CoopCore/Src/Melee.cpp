@@ -301,7 +301,7 @@ namespace {
 
     bool Hook(uintptr_t p_Rva, void* p_Detour, void** p_Original, const char* p_What) {
         const auto s_Target = reinterpret_cast<void*>(Game() + p_Rva);
-        if (MH_CreateHook(s_Target, p_Detour, p_Original) != MH_OK || MH_EnableHook(s_Target) != MH_OK) {
+        if (MH_CreateHook(s_Target, p_Detour, p_Original) != MH_OK || MH_QueueEnableHook(s_Target) != MH_OK) {
             Logger::Warn("[CoopProbe] could not hook {}", p_What);
             return false;
         }

@@ -355,7 +355,7 @@ void Actions::Install() {
              std::tuple { c_MyGuidRva, reinterpret_cast<void*>(&OnMyGuid), reinterpret_cast<void**>(&g_MyGuid) },
          }) {
         const auto s_Target = reinterpret_cast<void*>(s_Game + s_Rva);
-        if (MH_CreateHook(s_Target, s_Detour, s_Original) != MH_OK || MH_EnableHook(s_Target) != MH_OK) {
+        if (MH_CreateHook(s_Target, s_Detour, s_Original) != MH_OK || MH_QueueEnableHook(s_Target) != MH_OK) {
             Logger::Warn("[CoopProbe] could not hook action function {:#x}", s_Rva);
         }
     }

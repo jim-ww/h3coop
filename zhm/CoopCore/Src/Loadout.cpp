@@ -104,7 +104,7 @@ namespace {
 void Loadout::Install() {
     const auto s_Target = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) + c_RequestItemRva);
     if (MH_CreateHook(s_Target, reinterpret_cast<void*>(&OnRequestItem), reinterpret_cast<void**>(&g_RequestItem)) != MH_OK ||
-        MH_EnableHook(s_Target) != MH_OK) {
+        MH_QueueEnableHook(s_Target) != MH_OK) {
         Logger::Warn("[CoopProbe] could not hook the world inventory's item request");
     }
 }

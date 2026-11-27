@@ -61,7 +61,7 @@ namespace {
         const auto s_Target = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) + p_Rva);
 
         if (MH_CreateHook(s_Target, p_Detour, reinterpret_cast<void**>(p_Original)) != MH_OK ||
-            MH_EnableHook(s_Target) != MH_OK) {
+            MH_QueueEnableHook(s_Target) != MH_OK) {
             Logger::Warn("[CoopProbe] could not guard the {}", p_Name);
         }
     }

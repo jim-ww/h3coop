@@ -82,12 +82,12 @@ void MissingResources::Install() {
     const auto s_Required = reinterpret_cast<void*>(s_Game + c_RequiredResourcesRva);
 
     if (MH_CreateHook(s_Report, reinterpret_cast<void*>(&OnReportMissing), reinterpret_cast<void**>(&g_Original)) != MH_OK ||
-        MH_EnableHook(s_Report) != MH_OK) {
+        MH_QueueEnableHook(s_Report) != MH_OK) {
         Logger::Warn("[CoopProbe] could not hook the missing resource report");
     }
 
     if (MH_CreateHook(s_Required, reinterpret_cast<void*>(&OnRequiredResources), reinterpret_cast<void**>(&g_OriginalRequired)) != MH_OK ||
-        MH_EnableHook(s_Required) != MH_OK) {
+        MH_QueueEnableHook(s_Required) != MH_OK) {
         Logger::Warn("[CoopProbe] could not hook the required resources list");
     }
 }

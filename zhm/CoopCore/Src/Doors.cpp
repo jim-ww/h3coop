@@ -274,7 +274,7 @@ void Doors::Install() {
              std::tuple { c_UnlockRva, reinterpret_cast<void*>(&OnUnlock), reinterpret_cast<void**>(&g_Unlock) },
          }) {
         const auto s_Target = reinterpret_cast<void*>(Game() + s_Rva);
-        if (MH_CreateHook(s_Target, s_Detour, s_Original) != MH_OK || MH_EnableHook(s_Target) != MH_OK) {
+        if (MH_CreateHook(s_Target, s_Detour, s_Original) != MH_OK || MH_QueueEnableHook(s_Target) != MH_OK) {
             Logger::Warn("[CoopProbe] could not hook door function {:#x}", s_Rva);
         }
     }

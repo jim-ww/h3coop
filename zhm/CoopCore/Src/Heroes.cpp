@@ -1478,7 +1478,7 @@ namespace {
         }
         const auto s_Next = reinterpret_cast<uint64_t>(s_Trampoline);
         memcpy(s_Stub + s_Code.size() - 8, &s_Next, 8);
-        return MH_EnableHook(s_Target) == MH_OK;
+        return MH_QueueEnableHook(s_Target) == MH_OK;
     }
 
     void OnHeroMessage(const uint8_t* p_Payload, size_t p_Size) {
@@ -1805,7 +1805,7 @@ void Heroes::Install() {
              std::tuple { c_RayStepRva, reinterpret_cast<void*>(&OnRayStep), reinterpret_cast<void**>(&g_RayStepOriginal) },
          }) {
         const auto s_Target = reinterpret_cast<void*>(Game() + s_Rva);
-        if (MH_CreateHook(s_Target, s_Detour, s_Original) != MH_OK || MH_EnableHook(s_Target) != MH_OK) {
+        if (MH_CreateHook(s_Target, s_Detour, s_Original) != MH_OK || MH_QueueEnableHook(s_Target) != MH_OK) {
             Logger::Warn("[CoopProbe] could not hook hero function {:#x}", s_Rva);
         }
     }

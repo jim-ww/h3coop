@@ -57,7 +57,7 @@ namespace {
     }
 
     void Hook(void* p_Target, void* p_Detour, void** p_Original, const char* p_Name) {
-        if (!p_Target || MH_CreateHook(p_Target, p_Detour, p_Original) != MH_OK || MH_EnableHook(p_Target) != MH_OK) {
+        if (!p_Target || MH_CreateHook(p_Target, p_Detour, p_Original) != MH_OK || MH_QueueEnableHook(p_Target) != MH_OK) {
             Logger::Warn("[CoopProbe] could not hook {}", p_Name);
         }
     }
