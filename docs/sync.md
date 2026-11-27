@@ -6,6 +6,35 @@ who owns what.
 
 Legend: ok, broken, ? (not tested yet).
 
+## Any mission: first test (2026-11-27, Paris, host 47, client Knight)
+
+Through the game's menus (`missions.md`), two games on one PC.
+
+- lobby: the client stays joined while it picks loadout items (fixed, see
+  `missions.md`); the pick returns to co-op planning
+- loadout: a pick on the co-op planning page is not shown there and not
+  used in the mission; the mission had the loadout saved for the original
+  mission ("Play co-op" carries it over)
+- level start: no crash on either game; both Hitmen placed at the entrance
+- client drops its suitcase: it cannot pick it up again; the host never sees
+  the drop or the suitcase
+- host's suitcase on the client: shows three times on the ground; pickup
+  prompts show, pressing does nothing
+- client subdue: the prompt shows, pressing does nothing
+- client trespassing: only its HUD state changes, guards do not react
+- client pistol: it shoots (animation and real bullets) while the pistol is
+  put away
+- client kills an NPC with the pistol: the alarm is about the host; guards
+  shoot the host, who is far away in an allowed area; the client's screen
+  shows damage effects as the host's health drops, while the client is
+  unhurt
+
+Common thread to check first: on these scenes the level's hero entities
+(HUD, item actions, outfit, the AI's one hero) are the scene's own Hitman,
+which is the host's (47). On the client, its own Hitman is the brick's
+Knight, so whatever is bound to "the scene's hero" acts on or shows the
+host. In the Final Test both Hitmen came from IOI's sniper bricks.
+
 ## Player
 
 | Mechanic | Client | Notes |

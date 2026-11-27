@@ -78,7 +78,33 @@ How a normal mission becomes a co-op match, and what is still open. Built
 - Whether the multiplayer planning page and match start work for non-sniper
   contract types (the Final Test that worked was a sniper-type contract with
   the same scene as the first story mission).
-- Per-player loadouts on the multiplayer planning page.
+- Per-player loadouts on the multiplayer planning page. Seen 2026-11-27:
+  - a pick on the co-op planning page is neither shown there nor used: in
+    single player the game saves the loadout at mission start
+    (`DefaultLoadoutService/Set`), in a co-op session it sends nothing, so
+    the mission starts with the location's saved loadout
+  - with `loadoutSaving=PROFILES` Peacock keeps one loadout per location for
+    every profile, so with both games on one Peacock the client shows the
+    host's saved loadout and outfit; on two PCs each has its own
+  - open: where a co-op mission takes each player's loadout from, and who
+    creates the client's items (items are host-owned)
+- Leaving the co-op planning page for a loadout item list cleared the page
+  context, which released the sniper game mode and dropped a joined player
+  from the lobby (the host saw a multiplayer error). `Planning.cpp` keeps the
+  context for the loadout item pages (0x140BEB6E0, the planning page's game
+  mode scope).
+- "Replan" on the mission-failed screen in co-op fails on both games with
+  "unable to load requested menu" (`UI_MENU_PAGE_OPEN_FAILED`, shown by
+  `0x140A72A70`; CoopCore logs the failing page). The failed screen's button
+  runs `replan-level`; `0x140A7AA30` then links to `planning_multiplayer`
+  (`planning` outside the multiplayer engine mode, `EngineMode` vf `0x70` ==
+  2) with `url: planning`, `contractid` (current contract), `backtomainmenu`,
+  `replanning`, `trackedOpportunity`, `forcecurrentcontract`. The menu
+  coroutine (`ZMenuControllerCoroutine` vf0) loads the page through
+  `0x140A79900` and fails before any request reaches Peacock. Not known yet:
+  whether replan fails the same way in the sniper co-op, and what the "Play
+  co-op" link (`isMultiplayer`, `gamemode: sniper`, `EngineMode`) has that
+  this one lacks.
 - Progression: a co-op contract's Peacock session counts for the original
   contract (the plugin points the session at `Metadata.H3CoopOf` right after
   `GetForPlay2` and rebuilds its challenges): contract-specific challenges,
