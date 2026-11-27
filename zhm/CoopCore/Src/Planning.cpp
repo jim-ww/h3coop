@@ -8,6 +8,7 @@
 #include <MinHook.h>
 #include <Windows.h>
 
+#include <algorithm>
 #include <cstring>
 
 namespace {
@@ -103,10 +104,61 @@ namespace {
     }
 }
 
+namespace {
+    // HITMAN3.exe 3.290.1: a planning page controller leaving its page
+    // (ZPlanningPageController vf33) releases the game mode the page entered
+    // (0x140BEB6E0: scope at controller+0x4A0, its mode at +0x48; the link
+    // being followed: target page ZString at +0, "backward" at +0x41,
+    // "clearcurrentpagecontext" at +0x45). With either flag set and the mode
+    // still the requested one, the request goes back to none, the UI game
+    // mode state leaves the sniper mode and the lobby is left: the host saw
+    // the joined player disconnect.
+    //
+    // The co-op planning page's loadout tiles open their item lists with the
+    // game's own action, which clears the page context (the plugin's version
+    // of that action is not used on this page, whatever the page loads). An
+    // item list always comes back to the page, so for the pages a planning
+    // page's loadout opens the context is kept while the page holds a mode.
+    constexpr uintptr_t c_PageLeaveRva = 0xBEB6E0;
+    constexpr uintptr_t c_ScopeMode = 0x48;
+    constexpr uintptr_t c_LinkClearContext = 0x45;
+    constexpr const char* c_LoadoutPages[] = { "stashpoint", "selectagencypickup", "selectentrance" };
+
+    using PageLeave_t = void(__fastcall*)(uintptr_t p_Scope, uintptr_t p_Link);
+    PageLeave_t g_PageLeave = nullptr;
+
+    void __fastcall OnPageLeave(uintptr_t p_Scope, uintptr_t p_Link) {
+        int s_Mode = 0;
+        ZStringView s_Page {};
+        char s_Name[32] = {};
+        const size_t s_Size = Memory::Read(p_Link, s_Page) ? s_Page.m_Size & 0x3FFFFFFF : 0;
+
+        if (Memory::Read(p_Scope + c_ScopeMode, s_Mode) && s_Mode != 0 && s_Page.m_Chars && s_Size < sizeof(s_Name) &&
+            Memory::Read(reinterpret_cast<uintptr_t>(s_Page.m_Chars), s_Name, s_Size) &&
+            std::any_of(std::begin(c_LoadoutPages), std::end(c_LoadoutPages), [&](const char* p_Name) { return !strcmp(s_Name, p_Name); })) {
+            uint8_t s_Clear = 0;
+            if (Memory::Read(p_Link + c_LinkClearContext, s_Clear) && s_Clear) {
+                s_Clear = 0;
+                Memory::Write(p_Link + c_LinkClearContext, &s_Clear, 1);
+                Log("[CoopProbe] co-op planning kept for {}", s_Name);
+            }
+        }
+
+        g_PageLeave(p_Scope, p_Link);
+    }
+}
+
 void Planning::Install() {
+    {
+        const auto s_Leave = reinterpret_cast<void*>(Game() + c_PageLeaveRva);
+        if (MH_CreateHook(s_Leave, reinterpret_cast<void*>(&OnPageLeave), reinterpret_cast<void**>(&g_PageLeave)) != MH_OK ||
+            MH_QueueEnableHook(s_Leave) != MH_OK) {
+            Logger::Warn("[CoopProbe] could not hook the planning page leave");
+        }
+    }
     const auto s_Target = reinterpret_cast<void*>(Game() + c_PlanningOpenedRva);
     if (MH_CreateHook(s_Target, reinterpret_cast<void*>(&OnOpened), reinterpret_cast<void**>(&g_Opened)) != MH_OK ||
-        MH_EnableHook(s_Target) != MH_OK) {
+        MH_QueueEnableHook(s_Target) != MH_OK) {
         Logger::Warn("[CoopProbe] could not hook the planning page");
     }
 }
