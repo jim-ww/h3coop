@@ -35,4 +35,9 @@ namespace Heroes {
     // Debugging: activated actors within 15 m of a player, their focus and
     // attention.
     std::string Actors(int p_Slot);
+
+    // Debugging: every engaged NPC (combat, arrest, stand-off, ...), its
+    // focus, the player of the situation it is in, its engagement
+    // conditions and which players it sees.
+    std::string Engaged();
 }

@@ -1059,6 +1059,114 @@ namespace {
         ++g_SituationRuns;
     }
 
+    // HITMAN3.exe 3.290.1: an NPC joining combat (0x1407A9B70, (?, record):
+    // the NPC's actor at record+0x88) takes the first unfinished combat
+    // situation in the list (type 0x15, ZCombatSituation; finished flag
+    // +0x1448) whoever it is about, and only when there is none creates one
+    // (0x140140CC0) about the hero of its own hero relation
+    // (ZKnowledge+0x48, relation +0x10). With two players every guard joined
+    // one fight about the player it started with. While an NPC joins, combat
+    // situations about other heroes are taken out of the search.
+    constexpr uintptr_t c_JoinCombatRva = 0x7A9B70;
+    // The game's list of active situation groups and its count.
+    constexpr uintptr_t c_SituationListRva = 0x3154B30, c_SituationCountRva = 0x3154E10;
+    constexpr int32_t c_CombatSituationType = 0x15;
+    constexpr uint32_t c_SituationTypeOffset = 0x28, c_SituationDoneOffset = 0x1448;
+    constexpr int32_t c_HiddenSituationType = 0x7FFF;
+
+    using JoinCombat_t = void(__fastcall*)(uintptr_t p_A, uintptr_t p_Record);
+    JoinCombat_t g_JoinCombat = nullptr;
+
+    // The knowledge node an NPC's hero relation is about, or 0.
+    uintptr_t HeroNodeOf(uintptr_t p_Actor) {
+        const uintptr_t s_Knowledge = KnowledgeOf(p_Actor);
+        uintptr_t s_Relation = 0, s_Node = 0;
+        return s_Knowledge && Memory::Read(s_Knowledge + 0x48, s_Relation) && s_Relation && Memory::Read(s_Relation + 0x10, s_Node) ? s_Node
+                                                                                                                                     : 0;
+    }
+
+    // Joins combat with combat situations about heroes other than the NPC's
+    // current one hidden from the search.
+    void JoinCombatAsHero(uintptr_t p_A, uintptr_t p_Record, uintptr_t p_Actor) {
+        const uintptr_t s_Node = HeroNodeOf(p_Actor);
+        int32_t s_Count = 0;
+        uintptr_t s_Hidden[92] = {};
+        int s_HiddenCount = 0;
+        if (s_Node && Memory::Read(Game() + c_SituationCountRva, s_Count)) {
+            for (int32_t i = 0; i < s_Count && i < 92; ++i) {
+                uintptr_t s_Group = 0, s_Hero = 0;
+                int32_t s_Type = 0;
+                uint8_t s_Done = 1;
+                if (Memory::Read(Game() + c_SituationListRva + i * 8, s_Group) && s_Group &&
+                    Memory::Read(s_Group + c_SituationTypeOffset, s_Type) && s_Type == c_CombatSituationType &&
+                    Memory::Read(s_Group + c_SituationDoneOffset, s_Done) && !s_Done && Memory::Read(s_Group + 0x18, s_Hero) && s_Hero != s_Node) {
+                    Memory::Write(s_Group + c_SituationTypeOffset, &c_HiddenSituationType, sizeof(int32_t));
+                    s_Hidden[s_HiddenCount++] = s_Group;
+                }
+            }
+        }
+        __try {
+            g_JoinCombat(p_A, p_Record);
+        }
+        __finally {
+            for (int i = 0; i < s_HiddenCount; ++i) {
+                Memory::Write(s_Hidden[i] + c_SituationTypeOffset, &c_CombatSituationType, sizeof(int32_t));
+            }
+        }
+    }
+
+    struct JoinCombatCall {
+        uintptr_t m_A, m_Record, m_Actor;
+    };
+
+    void RunJoinCombat(void* p_Call) {
+        const auto& s_Call = *static_cast<JoinCombatCall*>(p_Call);
+        JoinCombatAsHero(s_Call.m_A, s_Call.m_Record, s_Call.m_Actor);
+    }
+
+    // Outside a per-player step the NPC's hero relation is the host's, so the
+    // join runs as the NPC's focus player.
+    void __fastcall OnJoinCombat(uintptr_t p_A, uintptr_t p_Record) {
+        uintptr_t s_Actor = 0;
+        if (Role() != 1 || !CheckLevel() || !Memory::Read(p_Record + 0x88, s_Actor) || !s_Actor) {
+            g_JoinCombat(p_A, p_Record);
+            return;
+        }
+        static std::atomic<int> s_Logged { 0 };
+        if (s_Logged++ < 8) {
+            Log("[CoopProbe] combatdbg join actor {:#x} thread {} as-focus {} focus {} node {:#x}", s_Actor, GetCurrentThreadId(), t_AsFocus,
+                FocusOf(s_Actor), HeroNodeOf(s_Actor));
+        }
+        JoinCombatCall s_Call { p_A, p_Record, s_Actor };
+        if (t_AsFocus || RunAsFocus(s_Actor, FocusOf(s_Actor), &RunJoinCombat, &s_Call) != Focused::Ran) {
+            JoinCombatAsHero(p_A, p_Record, s_Actor);
+        }
+    }
+
+    // Situations that are about dealing with one player; dead body,
+    // investigation and crowd situations also name a hero but are not.
+    constexpr const char* c_PlayerSituations[] = {
+        ".?AVZCombatSituation@@", ".?AVZCloseCombatSituation@@", ".?AVZStandOffSituation@@", ".?AVZArrestSituation@@",
+        ".?AVZTrespassingSituation@@", ".?AVZDisguiseSituation@@",
+    };
+    std::map<uintptr_t, bool> g_PlayerSituationClasses; // vtable, about a player
+
+    bool IsPlayerSituation(uintptr_t p_Situation) {
+        uintptr_t s_Vtable = 0;
+        if (!p_Situation || !Memory::Read(p_Situation, s_Vtable) || !s_Vtable) {
+            return false;
+        }
+        const auto s_Known = g_PlayerSituationClasses.find(s_Vtable);
+        if (s_Known != g_PlayerSituationClasses.end()) {
+            return s_Known->second;
+        }
+        const std::string s_Class = Memory::ClassName(p_Situation);
+        const bool s_About = std::any_of(std::begin(c_PlayerSituations), std::end(c_PlayerSituations),
+                                         [&](const char* p_Name) { return s_Class == p_Name; });
+        g_PlayerSituationClasses[s_Vtable] = s_About;
+        return s_About;
+    }
+
     // Points slot 0x110 of every situation class in the list at
     // OnSituationUpdate, and forgets owners of situations that left it.
     void PrepareSituations(uintptr_t p_Manager) {
@@ -1100,16 +1208,16 @@ namespace {
             }
         }
 
-        // Members of situations that name their player (group +0x18) take
-        // that player as their focus, then those of situations whose owner
-        // was settled by vote.
+        // Members of situations about a player (IsPlayerSituation) that name
+        // their player (group +0x18) take that player as their focus, then
+        // those of such situations whose owner was settled by vote.
         std::map<uintptr_t, int> s_Members;
         for (const bool s_Named : { true, false }) {
             for (int32_t i = 0; i < s_Count && i < 92; ++i) {
                 uintptr_t s_Group = 0, s_Situation = 0;
                 uint32_t s_MemberCount = 0;
                 if (!Memory::Read(p_Manager + c_SituationList + i * 8, s_Group) || !s_Group || !Memory::Read(s_Group + 8, s_Situation) ||
-                    !s_Situation || !Memory::Read(s_Group + 0x1038, s_MemberCount)) {
+                    !s_Situation || !IsPlayerSituation(s_Situation) || !Memory::Read(s_Group + 0x1038, s_MemberCount)) {
                     continue;
                 }
                 int s_Owner = HeroOfGroup(s_Group);
@@ -1142,7 +1250,6 @@ namespace {
     // matched to the local hero). While it runs on the host, the situation
     // list holds only situations about the local player or about no player.
     constexpr uintptr_t c_MessageBarStatusRva = 0x46FCF0;
-    constexpr uintptr_t c_SituationListRva = 0x3154B30, c_SituationCountRva = 0x3154E10;
     constexpr int c_SituationCapacity = (0x3154E10 - 0x3154B30) / 8;
     using MessageBarStatus_t = void(__fastcall*)(uintptr_t p_A, uintptr_t p_B, uintptr_t p_C, uintptr_t p_D);
     MessageBarStatus_t g_MessageBarStatus = nullptr;
@@ -1354,10 +1461,21 @@ namespace {
         g_DeactivateActor(p_Manager, p_Index);
     }
 
+    // A client's HUD shows the hero state the host sends (Heroes::Update
+    // copies it, calling the original directly). The client's own sensor
+    // completing a cycle copied its local state too, about once a second,
+    // and the HUD status flickered between the two.
     void __fastcall OnCopyToHud(uintptr_t p_Sensor) {
-        if (!t_HeroPass) {
-            g_CopyToHud(p_Sensor);
+        if (t_HeroPass) {
+            return;
         }
+        if (Role() == 2 && CheckLevel()) {
+            std::lock_guard s_Lock(g_Mutex);
+            if (g_Received.size() == c_StateBytes) {
+                return;
+            }
+        }
+        g_CopyToHud(p_Sensor);
     }
 
     // Sight and cover. The visibility sensor (ZActorManager+0x10700, update
@@ -1673,6 +1791,43 @@ std::string Heroes::Actors(int p_Slot) {
     return s_Out.empty() ? "no actor within 15 m" : s_Out;
 }
 
+std::string Heroes::Engaged() {
+    std::string s_Text;
+    std::map<uintptr_t, int> s_Focus, s_Situation;
+    {
+        std::lock_guard s_Lock(g_FocusMutex);
+        s_Focus = g_Focus;
+        s_Situation = g_SituationFocus;
+    }
+    for (const auto& [s_Actor, s_Slot] : s_Focus) {
+        const uintptr_t s_Knowledge = KnowledgeOf(s_Actor);
+        uintptr_t s_Self = 0, s_Node = 0;
+        if (!s_Knowledge || !Memory::Read(s_Knowledge + 0x10, s_Self) || !s_Self || !Memory::Read(s_Self + 0x10, s_Node) || !s_Node) {
+            continue;
+        }
+        std::string s_Conditions;
+        for (const int32_t s_Id : c_EngagedConditions) {
+            uintptr_t s_Has = 0;
+            if (Memory::Call(Game() + c_ConditionHasRva, { s_Node, static_cast<uintptr_t>(s_Id), 0, 0 }, s_Has) && (s_Has & 0xFF)) {
+                s_Conditions += fmt::format(" {:#x}", s_Id);
+            }
+        }
+        if (s_Conditions.empty()) {
+            continue;
+        }
+        const auto s_In = s_Situation.find(s_Actor);
+        std::string s_Sees;
+        for (int i = 0; i < 4; ++i) {
+            if (Players::Hitman(i) && (i == Players::LocalMultiplayerSlot() || g_Sensors[i].m_Built) && Sees(s_Knowledge, i)) {
+                s_Sees += fmt::format(" {}", i);
+            }
+        }
+        s_Text += fmt::format("npc {:x} focus {} situation {} conditions{} sees{}\n", s_Actor, s_Slot,
+                              s_In != s_Situation.end() ? s_In->second : -1, s_Conditions, s_Sees.empty() ? " none" : s_Sees);
+    }
+    return s_Text.empty() ? "no engaged NPCs" : s_Text;
+}
+
 std::string Heroes::NearestNpc(int p_Slot) {
     float s_Hero[3];
     if (!PositionOf(Players::Spatial(p_Slot), s_Hero)) {
@@ -1857,6 +2012,7 @@ void Heroes::Install() {
              std::tuple { c_CoverStepRva, reinterpret_cast<void*>(&OnCoverStep), reinterpret_cast<void**>(&g_CoverStep) },
              std::tuple { c_EvaluateActorRva, reinterpret_cast<void*>(&OnEvaluateActor), reinterpret_cast<void**>(&g_EvaluateActor) },
              std::tuple { c_SituationManagerUpdateRva, reinterpret_cast<void*>(&OnSituationManagerUpdate), reinterpret_cast<void**>(&g_SituationManagerUpdate) },
+             std::tuple { c_JoinCombatRva, reinterpret_cast<void*>(&OnJoinCombat), reinterpret_cast<void**>(&g_JoinCombat) },
              std::tuple { c_MessageBarStatusRva, reinterpret_cast<void*>(&OnMessageBarStatus), reinterpret_cast<void**>(&g_MessageBarStatus) },
              std::tuple { c_DisguiseUpdateRva, reinterpret_cast<void*>(&OnDisguiseUpdate), reinterpret_cast<void**>(&g_DisguiseUpdate) },
              std::tuple { c_DeactivateActorRva, reinterpret_cast<void*>(&OnDeactivateActor), reinterpret_cast<void**>(&g_DeactivateActor) },

@@ -142,6 +142,42 @@ Debug commands (CoopCore, `zhm/cmd.sh`): `heroes`, `nearactors <slot>`,
 `areas <slot>`, `volumes`, `herorefs`, `perceptibles`, `netsystems`,
 `guidcallers on|off`, `doors`, `door <addr>`, `items`.
 
+### Live test 2026-11-27/28 (Paris, any-mission co-op)
+
+Fixed:
+
+- one combat situation for everyone: an NPC joining combat (0x1407A9B70,
+  NPC actor at record+0x88) takes the first unfinished `ZCombatSituation`
+  (group type 0x15 at +0x28, finished flag +0x1448) in the list
+  (0x143154B30, count 0x143154E10) about whoever, and creates one (0x140140CC0)
+  only when there is none, about the hero of the NPC's hero relation. Guards
+  fighting the client joined a fight about the host. Now combat situations
+  about other heroes are hidden from the search while an NPC joins, and the
+  join runs as the NPC's focus player outside the per-player steps.
+- NPCs in a situation about a player (combat, close combat, stand-off,
+  arrest, trespassing, disguise; dead body and investigation situations also
+  name a hero but are not about one) take that player as their focus before
+  any other rule, and their running behaviour switches with them.
+- the client's HUD status flickered once a second: its own hitman sensor
+  completing a cycle copied its local hero state to the HUD between the
+  copies of the host's state. The client now copies only the host's state.
+
+Still wrong: with every engaged NPC focused on the client and every
+situation about the client, guards shoot the host, far away and doing
+nothing. The host's Hitman really is hit (hit handler `ZHitman5` vf5
+0x1402EE470 on the host's Hitman, through bullet impact processing
+0x1406EA610 <- 0x1406E5D10 <- 0x1406E5830 from a frame update): the bullets
+fly at the host. Hits apply to the Hitman struck (`FUN_1402EE360` on itself);
+the same handler sets `AISET_HMTakingDamage` (0x8E) on the AI's one hero
+(the host) whoever is hit. Most of those NPCs "see" no player or only the
+host (`engaged` command): sight facts about the client are rare even in its
+fight. Leads: the aim target is taken outside the swapped steps (from the
+NPC's hero relation `ZKnowledge+0x48`, which is the host's there, or from the
+visibility sensor's one hero perceptible, +0x1A8), and the client is not
+seen as the hero. `engaged` (host) lists engaged NPCs with focus, situation
+player, conditions and who they see; `situations` now prints each
+situation's class and member count.
+
 ## Facts
 
 - The AI update (`0x14041C980`, from the game loop) runs only on the host

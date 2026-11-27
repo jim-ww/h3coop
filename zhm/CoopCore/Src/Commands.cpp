@@ -720,9 +720,14 @@ namespace {
                 Memory::Read(s_Situation + 0x18, s_Set);
                 Memory::Read(s_Situation + 0x20, s_Hero);
                 Memory::Read(s_Situation + 0x1448, s_Done);
-                char s_Text[160];
-                snprintf(s_Text, sizeof(s_Text), "%llx type %d set %llx hero %llx done %d %s\n", static_cast<unsigned long long>(s_Situation), s_Type,
-                         static_cast<unsigned long long>(s_Set), static_cast<unsigned long long>(s_Hero), s_Done, Memory::ClassName(s_Situation).c_str());
+                uintptr_t s_Object = 0;
+                uint32_t s_Members = 0;
+                Memory::Read(s_Situation + 8, s_Object);
+                Memory::Read(s_Situation + 0x1038, s_Members);
+                char s_Text[200];
+                snprintf(s_Text, sizeof(s_Text), "%llx type %d set %llx hero %llx done %d members %u %s\n", static_cast<unsigned long long>(s_Situation),
+                         s_Type, static_cast<unsigned long long>(s_Set), static_cast<unsigned long long>(s_Hero), s_Done, s_Members,
+                         s_Object ? Memory::ClassName(s_Object).c_str() : "-");
                 p_Out << s_Text;
             }
             return;
@@ -732,6 +737,11 @@ namespace {
             int s_Slot = 1;
             s_Words >> s_Slot;
             p_Out << Heroes::Actors(s_Slot) << "\n";
+            return;
+        }
+
+        if (s_Command == "engaged") {
+            p_Out << Heroes::Engaged() << "\n";
             return;
         }
 
