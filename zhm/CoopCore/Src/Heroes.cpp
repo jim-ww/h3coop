@@ -145,6 +145,9 @@ namespace {
     std::map<uintptr_t, AttentionBlock> g_CalmAttention; // the actor's block when it last had no attention
     // Actors' running behaviour objects and the player each started with.
     std::map<uintptr_t, std::pair<uintptr_t, int>> g_BehaviorFocus;
+    // NPCs that are members of a situation about a player: actor, that
+    // player (see PrepareSituations).
+    std::map<uintptr_t, int> g_SituationFocus;
     int g_Passes = 0, g_Sent = 0, g_ReceivedCount = 0, g_Copied = 0;
 
     uintptr_t Game() {
@@ -176,6 +179,7 @@ namespace {
             g_Attention.clear();
             g_CalmAttention.clear();
             g_BehaviorFocus.clear();
+            g_SituationFocus.clear();
         }
         std::lock_guard s_Lock(g_Mutex);
         g_Received.clear();
@@ -614,6 +618,16 @@ namespace {
                 s_Current = s_Found->second;
             }
         }
+        // A member of a situation deals with the player the situation is
+        // about: a guard drawn into a fight or search over one player joins
+        // it about that player, whoever it watched before.
+        {
+            std::lock_guard s_Lock(g_FocusMutex);
+            const auto s_Member = g_SituationFocus.find(p_Actor);
+            if (s_Member != g_SituationFocus.end() && (s_Member->second == s_Local || g_Sensors[s_Member->second].m_Built)) {
+                return s_Member->second;
+            }
+        }
         // An NPC engaged with its player (arrest, combat, stand-off, ...) is
         // engaged with that player only: it stays with them, dead or not,
         // until it calms down, so its alert state never carries over.
@@ -799,6 +813,12 @@ namespace {
             }
             std::lock_guard s_Lock(g_FocusMutex);
             g_Focus[s_Actor] = s_Focus;
+            // Joining a situation about another player: the running
+            // behaviour (about the old one) takes the new player too.
+            const auto s_Member = g_SituationFocus.find(s_Actor);
+            if (s_Focus != s_Previous && s_Member != g_SituationFocus.end() && s_Member->second == s_Focus) {
+                g_BehaviorFocus.erase(s_Actor);
+            }
         }
         else {
             s_Focus = FocusOf(s_Actor);
@@ -1079,6 +1099,41 @@ namespace {
                 g_ActorByEntity[reinterpret_cast<uintptr_t>(s_Ref.m_entityRef.m_pObj)] = reinterpret_cast<uintptr_t>(s_Ref.m_pInterfaceRef);
             }
         }
+
+        // Members of situations that name their player (group +0x18) take
+        // that player as their focus, then those of situations whose owner
+        // was settled by vote.
+        std::map<uintptr_t, int> s_Members;
+        for (const bool s_Named : { true, false }) {
+            for (int32_t i = 0; i < s_Count && i < 92; ++i) {
+                uintptr_t s_Group = 0, s_Situation = 0;
+                uint32_t s_MemberCount = 0;
+                if (!Memory::Read(p_Manager + c_SituationList + i * 8, s_Group) || !s_Group || !Memory::Read(s_Group + 8, s_Situation) ||
+                    !s_Situation || !Memory::Read(s_Group + 0x1038, s_MemberCount)) {
+                    continue;
+                }
+                int s_Owner = HeroOfGroup(s_Group);
+                if (!s_Named && s_Owner < 0) {
+                    const auto s_Known = g_SituationOwners.find(s_Situation);
+                    s_Owner = s_Known != g_SituationOwners.end() ? s_Known->second : -1;
+                }
+                if ((s_Named && s_Owner < 0) || s_Owner < 0 || s_Owner >= 4) {
+                    continue;
+                }
+                for (uint32_t k = 0; k < s_MemberCount && k < 512; ++k) {
+                    uintptr_t s_Member = 0, s_Entity = 0;
+                    if (!Memory::Read(s_Group + 0x38 + k * 8, s_Member) || !s_Member || !Memory::Read(s_Member + 0x80, s_Entity)) {
+                        continue;
+                    }
+                    const auto s_Actor = g_ActorByEntity.find(s_Entity);
+                    if (s_Actor != g_ActorByEntity.end()) {
+                        s_Members.emplace(s_Actor->second, s_Owner);
+                    }
+                }
+            }
+        }
+        std::lock_guard s_Lock(g_FocusMutex);
+        g_SituationFocus.swap(s_Members);
     }
 
     // The HUD status bar (ZHM5IngameMessageBarManager vf2 -> 0x14046FCF0)
@@ -1665,12 +1720,17 @@ std::string Heroes::NearestNpc(int p_Slot) {
 }
 
 std::string Heroes::Describe() {
-    char s_Text[512];
-    int s_Focus[4] = {}, s_Seeing[4] = {};
+    char s_Text[2048];
+    int s_Focus[4] = {}, s_Seeing[4] = {}, s_InSituation[4] = {};
     size_t s_Relations = 0;
     {
         std::lock_guard s_Lock(g_FocusMutex);
         s_Relations = g_Attention.size();
+        for (const auto& [s_Actor, s_Slot] : g_SituationFocus) {
+            if (s_Slot >= 0 && s_Slot < 4) {
+                ++s_InSituation[s_Slot];
+            }
+        }
         for (const auto& [s_Actor, s_Slot] : g_Focus) {
             if (s_Slot >= 0 && s_Slot < 4) {
                 ++s_Focus[s_Slot];
@@ -1681,14 +1741,15 @@ std::string Heroes::Describe() {
     }
     int s_Length = snprintf(s_Text, sizeof(s_Text),
                             "role %d passes %d sent %d received %d copied %d; NPCs focused on 0..3: %d %d %d %d, seeing their focus: %d %d %d %d, "
+                            "in situations about 0..3: %d %d %d %d, "
                             "attention blocks kept %zu, behaviour runs as another player %d, situation updates %d, disguise loads %d;",
                             Role(), g_Passes, g_Sent, g_ReceivedCount, g_Copied, s_Focus[0], s_Focus[1], s_Focus[2], s_Focus[3], s_Seeing[0],
-                            s_Seeing[1], s_Seeing[2], s_Seeing[3], s_Relations, g_BehaviorRuns.load(), g_SituationRuns.load(), g_DisguiseLoads.load());
+                            s_Seeing[1], s_Seeing[2], s_Seeing[3], s_InSituation[0], s_InSituation[1], s_InSituation[2], s_InSituation[3], s_Relations, g_BehaviorRuns.load(), g_SituationRuns.load(), g_DisguiseLoads.load());
     {
         std::lock_guard s_Lock(g_FocusMutex);
         for (const auto& [s_Actor, s_Slot] : g_Focus) {
             const float s_Attention = Attention(s_Actor);
-            if (s_Attention > 0.f && s_Length < 400) {
+            if (s_Attention > 0.f && s_Length < 1600) {
                 s_Length += snprintf(s_Text + s_Length, sizeof(s_Text) - s_Length, " npc %llx->%d attention %.2f;",
                                      static_cast<unsigned long long>(s_Actor), s_Slot, s_Attention);
             }
