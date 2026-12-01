@@ -58,8 +58,7 @@ LAN or a VPN (`steam_settings/custom_broadcasts.txt`), Peacock is the server.
 ## Playing a test
 
 Both players: `h3mod install out/h3coop.zip` (or `--replace` to update),
-`h3mod deploy`, Peacock restarted; FirstPerson off (its camera follows the
-wrong Hitman in co-op). Making the package: `zhm/build.sh`,
+`h3mod deploy`, Peacock restarted. Making the package: `zhm/build.sh`,
 `mods/gen-coop-missions.sh`, `mods/pack.sh`. While developing, `zhm/build.sh`
 also copies CoopCore straight into the running game.
 
