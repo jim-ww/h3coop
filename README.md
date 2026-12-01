@@ -53,7 +53,7 @@ ship two-player bricks. h3coop gets two players into one session on other maps.
     `annotate.sh findings.tsv` saves what we learn (`findings.tsv`)
 
 Networking stays local: the gbe_fork emulator carries lobbies and P2P over
-LAN/WireGuard (`steam_settings/custom_broadcasts.txt`), Peacock is the server.
+LAN or a VPN (`steam_settings/custom_broadcasts.txt`), Peacock is the server.
 
 ## Playing a test
 

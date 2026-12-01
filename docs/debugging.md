@@ -1,7 +1,6 @@
 # Fixing a sync bug
 
-How the action and closet fixes were found; the same steps fit most "works
-for one player, not the other" bugs.
+Steps that fit most "works for one player, not the other" bugs.
 
 ## Tools
 
@@ -27,7 +26,7 @@ for one player, not the other" bugs.
 
 ## Steps
 
-1. Reproduce with the user and pin the symptom to state: read the same
+1. Reproduce and pin the symptom to state: read the same
    object in both games (`movement`, `actions`, `read`). "Host's Hitman is in
    `HideInCloset`, client's copy is not" says far more than "wrong player
    hides".
@@ -54,8 +53,8 @@ what the local player did, not at the last message.
 
 ## Worked example: doors
 
-The pattern that fixed doors in one test, and should fit any world object
-whose state differs between machines:
+The pattern that fixed doors, and should fit any world object whose state
+differs between machines:
 
 1. Read the code first. Find the one or two functions every change of that
    state goes through (`ZHM5SingleDoor2::Open` / `Close`: the door's pins,
@@ -84,5 +83,5 @@ restart does not empty, unlike `ZHMModLoader.log`.
 Log lines from CoopCore go to `Retail/ZHMModLoader.log` (host) and
 `p2/ZHMModLoader.log` (second game); add temporary `Logger::Info` lines with
 a common prefix and grep both. Watchpoints and hooks that log call stacks
-(`RtlCaptureStackBackTrace`) found the closet pins and the item hide in one
-test each.
+(`RtlCaptureStackBackTrace`) are the fastest way to find who changes a
+state.
