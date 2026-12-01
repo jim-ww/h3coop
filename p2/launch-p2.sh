@@ -7,7 +7,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 
-export WINEPREFIX="${H3COOP_P2_PREFIX:-$HOME/Games/umu/h3coop-p2}"
+export WINEPREFIX="${H3COOP_P2_PREFIX:-$HOME/.local/share/h3coop/p2-prefix}"
 export GAMEID="${GAMEID:-umu-default}"
 # Load the ZHM mod loader (dinput8.dll) from the game folder.
 export WINEDLLOVERRIDES="dinput8=n,b"
