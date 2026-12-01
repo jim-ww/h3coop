@@ -1,0 +1,5 @@
+[user::general]
+# The second emulated player, for co-op tests with two instances on one PC.
+account_name=Player2
+# Steam64 format
+account_steamid=76561197960287931
