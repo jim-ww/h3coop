@@ -3,10 +3,9 @@
 HITMAN3.exe 3.290.1. Why NPCs and the client's HUD ignore the client, and
 what a proper fix has to change.
 
-## Status (2026-11-18)
+## Status
 
-Working (`Heroes.cpp`, host computes, client displays; live-tested before
-2026-11-18):
+Working (`Heroes.cpp`, host computes, client displays; tested live):
 
 - per-player hero state: the host runs the hitman sensor's gathering, the
   disguise zone manager, the disguise sensor's area and hero passes again for
@@ -16,16 +15,15 @@ Working (`Heroes.cpp`, host computes, client displays; live-tested before
   shows it (hero conditions sent to the client and set in its own hero's
   condition set)
 - per-level reset: all per-player state is dropped when the level's hitman
-  sensor changes (it crashed after level restarts before)
+  sensor changes
 
-Built from the code, not tested live yet (2026-11-18), see Knowledge below:
+Built from the code, not tested live yet, see Knowledge below:
 
 - NPC perception of the client: an NPC focused on another player perceives
   with that player's knowledge node as "the Hitman" (their sensor in the
   actor manager) and with its relation to that player as its hero relation
-  (`ZKnowledge+0x48`). Before, perception always read and wrote the NPC's
-  relation to the host, which is why a guard 0.9 m from the trespassing
-  client built no attention.
+  (`ZKnowledge+0x48`). Without it, perception only reads and writes the
+  NPC's relation to the host, so NPCs build no attention on the client.
 - NPC focus: kept while the NPC has attention (now about its focus);
   otherwise the player it sees (`AIET_InSight` on its relation to them),
   else the one with the newest active fact (shots heard, ...), else the
@@ -71,7 +69,7 @@ of them see their focus.
   field only, identity unchanged), so what it writes to "the hero" (close
   combat's AISET `0x138`, ...) lands on that player.
 
-Live test 2026-11-19: NPCs warned the client, went to arrest it and fought
+First live test: NPCs warned the client, went to arrest it and fought
 it; then:
 
 - after killing the client they shot the host, who had done nothing: their
@@ -94,7 +92,7 @@ it; then:
   request context: attacker, QTE setup) to that player, who applies them to
   their own Hitman. The request context's layout has to be read live.
 
-Second live test 2026-11-19, fixed after:
+Second live test, fixed after:
 
 - host crash after death/restart: the fact pool's free list was corrupted.
   CoopCore held NPCs' relations to other players across frames and released
@@ -134,15 +132,14 @@ behaviour runs, situation updates and disguise loads per player;
 `heroes <part> off|on` (perception, cover, behaviour, situations, disguise,
 hitman)
 switches one part back to host-only behaviour while the game runs, to find
-which part a problem comes from (the command lives in the uncommitted
-`Commands.cpp` with the items work).
+which part a problem comes from.
 
 Debug commands (CoopCore, `zhm/cmd.sh`): `heroes`, `nearactors <slot>`,
 `nearnpc`, `situations`, `zones`, `herokeywords`, `keywords <slot>`,
 `areas <slot>`, `volumes`, `herorefs`, `perceptibles`, `netsystems`,
 `guidcallers on|off`, `doors`, `door <addr>`, `items`.
 
-### Live test 2026-11-27/28 (Paris, any-mission co-op)
+### Live test (Paris, any-mission co-op)
 
 Fixed:
 
@@ -296,7 +293,7 @@ too, with the player's own zone flags and zone list swapped in: the client is
 now computed as trespassing exactly where it stands (verified live with the
 host outside and inside).
 
-Earlier wrong turns, for the record: area membership is not in the hero's keyword
+Dead ends: area membership is not in the hero's keyword
 set (it stays at four keywords inside and out). The disguise sensor's zone
 list (+0x20) holds the enabled `ZDisguiseZoneEntity`s; zones are enabled and
 disabled through their pins (`pin_Enable` `0x1401DFF20`, `pin_Disable`
@@ -398,7 +395,7 @@ How events reach NPCs, per player:
   (+0x48) for sight and events, builds attention on `ZKnowledge`, sets
   knowledge facts and conditions, adds to the sensor's hero state.
 
-Checked in the code (2026-11-18): a Hitman's perceptible aspect
+Checked in the code: a Hitman's perceptible aspect
 (`ZPerceptibleAspect::vf6`) gets its node through the same entity search
 (`0x140179B70`) as `SetHero`, and hero nodes carry the id `SetHero` matches
 on (`KnowledgeNode_Create` sets +0x1E0 from the hero interface), so the node
@@ -435,13 +432,13 @@ the same time on job threads would see them; the per-actor job seen so far
 
 ### What is still single-hero
 
-- Behaviours and situations run as their focus player since 2026-11-18
+- Behaviours and situations run as their focus player
   (`Heroes.cpp`): behaviour tree evaluation and behaviour fibers per NPC,
   situation updates per situation (as the player most members focus on).
   A situation is one entity per type and area: two players trespassing in
   the same area share one, which then follows one of them.
 - The client's "being watched" HUD value (below).
-  What the code shows so far (2026-11-18):
+  What the code shows so far:
   - Situations are level entities (`ZTrespassingSituation`,
     `ZStandOffSituation`, `ZArrestSituation`, ... constructors at
     `0x140619320`..`0x1406199B0`), one per type and brick, not one per
@@ -451,8 +448,8 @@ the same time on job threads would see them; the per-actor job seen so far
   - `ZTrespassingSituation::vf34` (`0x140604690`, its update) reads the hero
     node from `*0x1430DF5B0` (conditions `0x14` trespassing, `0x89`,
     `0x8D`) and does its own local player lookup; +0x20 is its group (member
-    list at +0x38, count +0x1038), not a hero. The earlier reading of +0x20
-    as the situation's Hitman needs rechecking.
+    list at +0x38, count +0x1038), not a hero. The "Situations carry their hero" note
+    (+0x20 as the situation's Hitman) needs rechecking.
   - So one situation instance serves one hero at a time. Two players
     trespassing in front of different guards need two instances; running a
     single instance as different players would mix their state.
