@@ -6,7 +6,7 @@ who owns what.
 
 Legend: ok, broken, ? (not tested yet).
 
-## Any mission: first test (2026-11-27, Paris, host 47, client Knight)
+## Any mission: first test (Paris, host 47, client Knight)
 
 Through the game's menus (`missions.md`), two games on one PC.
 
@@ -49,7 +49,7 @@ host. In the Final Test both Hitmen came from IOI's sniper bricks.
 | holding the rifle | broken | hands or stance look wrong; equip/unequip "mirroring" was both games on one PC reading every key (fixed, `Focus.cpp`) |
 | pick up items | partly | level items ok; after the host picks an item up the client cannot (see replication.md, Items); the host refuses requests for actions it has off (a living guard's weapon could be taken) |
 | drop items | partly | a client's drop shows on the host and both can pick it up; a host's re-picked item shows no model in its hand on the client |
-| interact (doors, objects) | partly | prompts work; doors open, close and swing the same way on both (host-authoritative, `Doors.cpp`); lock state: host-authoritative since 2026-11-18, not tested live |
+| interact (doors, objects) | partly | prompts work; doors open, close and swing the same way on both (host-authoritative, `Doors.cpp`); lock state: host-authoritative, not tested live |
 | hide in containers | ok | each player hides and gets out on both screens; the other player's stray get-out prompt is refused |
 | disguise | built, not tested | `ZHeroOutfitModifier`'s pins changed the outfit of their template hero (the scene's one Hitman); they now act on the pin actor's Hitman (`Actions.cpp`). Its "outfit changed" timer still goes to the local hero state |
 | melee: subdue, kill | built, not tested | victims picked with each Hitman's own camera; NPC-started close combat sent to the player it is against (`Melee.cpp`, replication.md "Melee") |
@@ -81,7 +81,7 @@ once per Hitman), and actions a remote player triggers acting on the local
 Hitman (closet hide pin; `Actions.cpp`).
 
 1. The client's own Hitman is not set up as a fully local player. It also
-   never left its spawn cover by itself (README, Next 2). Candidates: item
+   never leaves its spawn cover by itself (`replication.md`, Movement). Candidates: item
    pickups, interactions, disguises and melee only run where the action
    system treats the Hitman as local. The host's copy of the client does
    pick up the item, so the action runs there.

@@ -1,7 +1,6 @@
 # Co-op in any mission
 
-How a normal mission becomes a co-op match, and what is still open. Built
-2026-11-19, not tested live yet.
+How a normal mission becomes a co-op match, and what is still open.
 
 ## Flow
 
@@ -49,28 +48,29 @@ How a normal mission becomes a co-op match, and what is still open. Built
 - `h3coop_second_hitman.brick`: Knight's Hitman and its hero spawn at the
   scene's origin, nothing else, so one brick serves every scene. In
   multiplayer only spawns flagged for it place a Hitman, and that spawn
-  places each machine's local Hitman, so both started at the origin (under
-  the world in Paris). `Spawn.cpp` records the level's hero spawns
+  places each machine's local Hitman, so both would start at the origin
+  (under the world in Paris). `Spawn.cpp` records the level's hero spawns
   (ZHeroSpawn vf6) and, from one to four seconds after the level runs, puts
   every Hitman at the spawn of the contract's chosen entrance
   (`ZContractsManager` `m_EnabledEntranceId`), a metre apart to its right in
   slot order, the way the spawn places one (transform through the spatial
-  entity, Hitman and camera reset; setting `m_mTransform` was undone). The
+  entity, Hitman and camera reset; setting `m_mTransform` alone gets
+  undone). The
   host places all of them, a client its own. Not tested live.
 - The co-op contracts as `.contract.json`: h3mod puts them into the game's
   own contract list (`contracts.ores`), where a joining game looks the
-  lobby's contract up; without them the joiner never left its menu and the
-  host lost the connection. `mods/gen-coop-missions.sh` writes them from
+  lobby's contract up; without them the joiner never leaves its menu and the
+  host loses the connection. `mods/gen-coop-missions.sh` writes them from
   Peacock (a second Peacock on a spare port with `H3COOP_EXPORT` set; it also
   checks that every co-op id resolves); 246 contracts. They carry
   `"SMF": {"peacock": false}`, so h3mod leaves them out of Peacock's deploy
   summary: Peacock gets them from the plugin, and as its own contracts they
-  had made the menu 6 s slower, long enough for the game to report a
+  make the menu 6 s slower, long enough for the game to report a
   disconnect. Both players need the mod made from the same Peacock version
   and plugin.
   The plugin's contract lookup hook only resolves co-op ids of contracts
   Peacock lists (map remade at most once a minute; looking up every flipped
-  id had made the Hub take 12 s). Freelancer missions are made per run by
+  id makes the Hub take 12 s). Freelancer missions are made per run by
   Peacock and are not covered yet.
 
 ## Open
@@ -78,7 +78,7 @@ How a normal mission becomes a co-op match, and what is still open. Built
 - Whether the multiplayer planning page and match start work for non-sniper
   contract types (the Final Test that worked was a sniper-type contract with
   the same scene as the first story mission).
-- Per-player loadouts on the multiplayer planning page. Seen 2026-11-27:
+- Per-player loadouts on the multiplayer planning page. Seen live:
   - a pick on the co-op planning page is neither shown there nor used: in
     single player the game saves the loadout at mission start
     (`DefaultLoadoutService/Set`), in a co-op session it sends nothing, so
@@ -125,10 +125,8 @@ How a normal mission becomes a co-op match, and what is still open. Built
 ## Tools
 
 - `h3mod extract` reads game resources by path or hash (newest patch wins):
-  `nix run .#default -- extract "[assembly:/...].pc_json"` from the h3mod
-  folder; `--refs` for a resource's type, archive and named references,
+  `h3mod extract "[assembly:/...].pc_json"`; `--refs` for a resource's type, archive and named references,
   `-o dir` to save, `--mods` to include deployed mods. Menu JSON lives under
   `[assembly:/_pro/online/default/cloudstorage/resources/menusystem/...]`.
-- Entity templates (TEMP) convert to JSON with h3mod's Linux `ResourceTool`
-  (`ResourceTool HM3 convert TEMP in out.json`); on NixOS run it through the
-  Nix loader with the bundled `tools` directory on the library path.
+- Entity templates (TEMP) convert to JSON with ZHMTools' `ResourceTool`
+  (`ResourceTool HM3 convert TEMP in out.json`).
