@@ -67,8 +67,8 @@ opened), `+0x344` direction state, `+0x26C` swing (its sign is the side;
 computed from the opener when `computeSwing` is set). The door manager
 (`DAT_1429A0258`, TArray at `+8` of `{door*, flags}`) lists every door and
 updates the active ones each frame (`0x1401B6D30`), closing them on a timer
-unless the local player stands in them. Every machine ran all of this, so
-doors drifted apart. `Doors.cpp`: the host announces each change (message 3:
+unless the local player stands in them. Every machine runs all of this, so
+doors drift apart. `Doors.cpp`: the host announces each change (message 3:
 path key, open, `+0x344`, `+0x26C`); clients drop their own calls and apply
 the host's.
 
@@ -172,7 +172,7 @@ pins (`Actions.cpp`), as for the closets.
 
 The co-op contract keeps the sniper maps' character setup (Peacock's sniper
 planning needs it), which hands both players the sniper co-op rifles; the
-inventory replica also made them again as stand-ins. `Loadout.cpp` refuses
+inventory replica also makes them again as stand-ins. `Loadout.cpp` refuses
 world inventory requests (`0x140DE8430`; refused = the invalid ticket
 `*0x1430CE4D4`, which every caller handles) for the nine `FIREARMS_SC_*`
 rifles in scenes other than the sniper maps.
@@ -232,7 +232,7 @@ object +0x8 and its IItem +0x20 (`ZHM5ItemWeapon`).
   items dropped in the last 15 s (matched by either pointer the game passes:
   the drop hook gets the entity ref, the removal the other one).
 
-### Where items stand (2026-11-17)
+### Where items stand
 
 - level items sync; a client's drop shows on the host and both can pick it
   up; the host's drops and pickups work for the host
@@ -243,17 +243,17 @@ object +0x8 and its IItem +0x20 (`ZHM5ItemWeapon`).
   inventory (`0x140e1d050` from the replica's vf17) and the hand-only
   inventory update finds it there, so nothing equips it
 
-### Work in progress (`Items.cpp`, committed 2026-11-19, not tested live)
+### Work in progress (`Items.cpp`, not tested live)
 
 `Items.cpp`/`Items.h`: item registry, replay by key, destroy sync,
-client-side detach after drops, the `items`, `drop`, `detach` debug commands;
-`Commands.cpp` has the newer debug commands. Several earlier item tests were misread because both games on one PC
-read every key (fixed since, `Focus.cpp`), so the item tests need redoing.
+client-side detach after drops, the `items`, `drop`, `detach` debug commands.
+Item results above may be wrong: they were taken with both games on one PC
+reading every key (fixed since, `Focus.cpp`), so the item tests need redoing.
 The item model and the plan (host owns every item change) are in
 `docs/items.md`; items wait for the multi-hero AI, since pickups and drops
 involve NPCs (illegal items, witnesses).
 
-## Melee (built 2026-11-19 in `Melee.cpp`, not tested live)
+## Melee (`Melee.cpp`, not tested live)
 
 Movement modes: each frame `0x1402EB2E0` asks the 37 modes at `ZHitman5+0xAA8`
 in order whether they want to start (vf6) and whether the current one can be

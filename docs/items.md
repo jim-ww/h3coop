@@ -83,9 +83,12 @@ Every inventory change goes through a few functions; their callers (one
 
 If the template's hero is "the local Hitman" (to check), step 2 runs on each
 machine's own Hitman: the host's pickup or rifle put-down also happens to the
-client's Hitman, which is what we see.
+client's Hitman, which matches the flows below.
 
 ## Flows seen live
+
+Taken with both games on one PC reading every key (fixed since,
+`Focus.cpp`); retest before relying on them.
 
 - Host drops its item: host detaches it (handler at `inventory+0x50`) and it
   falls; the client's copy gets the transform (same position) but keeps the
